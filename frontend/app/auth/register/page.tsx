@@ -1,7 +1,9 @@
-// src/pages/register.tsx
+// frontend/app/auth/register/page.tsx
+'use client';
+
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { useAuth } from '../contexts/auth-context';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 
 export default function RegisterPage() {
   const [formData, setFormData] = useState({
@@ -12,9 +14,7 @@ export default function RegisterPage() {
   });
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  
-  const { register } = useAuth();
-  const navigate = useNavigate();
+  const router = useRouter();
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -28,19 +28,36 @@ export default function RegisterPage() {
     e.preventDefault();
     setError('');
 
+    // Basic validation
     if (formData.password !== formData.confirmPassword) {
-      setError('Passwords do not match');
+      setError("Passwords don't match");
       return;
     }
 
     setIsLoading(true);
-    
+
     try {
-      await register(formData.username, formData.email, formData.password);
-      navigate('/');
+      const response = await fetch('http://localhost:8000/auth/register', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          username: formData.username,
+          email: formData.email,
+          password: formData.password,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.detail || 'Registration failed');
+      }
+
+      // Redirect to login page after successful registration
+      router.push('/auth/login');
     } catch (err) {
-      setError('Registration failed. The username or email might be taken.');
-      console.error('Registration error:', err);
+      setError(err instanceof Error ? err.message : 'An error occurred during registration');
     } finally {
       setIsLoading(false);
     }
@@ -55,11 +72,11 @@ export default function RegisterPage() {
           </h2>
           <p className="mt-2 text-center text-sm text-gray-600">
             Or{' '}
-            <Link
-              to="/login"
+            <Link 
+              href="/auth/login" 
               className="font-medium text-indigo-600 hover:text-indigo-500"
             >
-              sign in to your existing account
+              sign in to your account
             </Link>
           </p>
         </div>
@@ -124,11 +141,11 @@ export default function RegisterPage() {
               />
             </div>
             <div>
-              <label htmlFor="confirm-password" className="sr-only">
+              <label htmlFor="confirmPassword" className="sr-only">
                 Confirm Password
               </label>
               <input
-                id="confirm-password"
+                id="confirmPassword"
                 name="confirmPassword"
                 type="password"
                 autoComplete="new-password"
