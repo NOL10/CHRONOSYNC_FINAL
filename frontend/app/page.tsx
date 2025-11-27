@@ -74,18 +74,18 @@ export default function Home() {
   };
 
   const handleAnalyze = (type: AnalysisType) => {
-    switch (type) {
-      case 'sleep':
-        router.push('/analyze/sleep');
-        break;
-      case 'emotion':
-        router.push('/analyze/emotion');
-        break;
-      case 'circadian':
-        router.push('/analyze/circadian');
-        break;
-    }
-  };
+  switch (type) {
+    case 'sleep':
+      router.push('/sleep-analyzer');
+      break;
+    case 'emotion':
+      router.push('/emotion-analyzer');
+      break;
+    case 'circadian':
+      router.push('circadian-analyzer');
+      break;
+  }
+};
 
   const formatDate = (dateString: string) => {
     return new Date(dateString).toLocaleDateString('en-US', {
