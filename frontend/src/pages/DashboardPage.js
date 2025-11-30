@@ -502,10 +502,11 @@ const DashboardPage = () => {
         <div className="analysis-section circadian-detailed">
           <div className="section-header">
             <h2><Sun size={20} /> Circadian Rhythm Analysis</h2>
-            <span className="section-subtitle">Your body's internal clock pattern</span>
+            <span className="section-subtitle">Cosinor model fit and body clock pattern analysis</span>
           </div>
 
-          <div className="circadian-content">
+          {/* Chronotype and Key Metrics Row */}
+          <div className="circadian-top-row">
             <div className="chronotype-display-large">
               <div className={`chronotype-icon ${circadianData.chronotype?.toLowerCase()}`}>
                 {circadianData.chronotype === 'Morning' && <Sunrise size={48} />}
@@ -514,35 +515,229 @@ const DashboardPage = () => {
               </div>
               <h3>{circadianData.chronotype} Type</h3>
               <p className="chronotype-desc">
-                {circadianData.chronotype === 'Morning' && "You're an early bird! Peak performance in morning hours."}
-                {circadianData.chronotype === 'Intermediate' && "Balanced rhythm with flexibility in your schedule."}
-                {circadianData.chronotype === 'Evening' && "You're a night owl! Peak performance in evening hours."}
+                {circadianData.chronotype === 'Morning' && "Early bird - Peak performance 6AM-12PM"}
+                {circadianData.chronotype === 'Intermediate' && "Balanced rhythm - Flexible schedule"}
+                {circadianData.chronotype === 'Evening' && "Night owl - Peak performance 4PM-10PM"}
               </p>
+              {circadianData.rhythm_strength && (
+                <span className={`rhythm-badge ${circadianData.rhythm_strength?.toLowerCase().replace(' ', '-')}`}>
+                  {circadianData.rhythm_strength} Rhythm
+                </span>
+              )}
             </div>
 
-            <div className="circadian-params">
-              <div className="param-card">
-                <span className="param-label">Mesor</span>
-                <span className="param-value">{circadianData.mesor?.toFixed(2)}</span>
-                <span className="param-desc">Average activity level</span>
+            <div className="circadian-key-metrics">
+              <div className="key-metric-card">
+                <div className="metric-icon"><Clock size={20} /></div>
+                <div className="metric-content">
+                  <span className="metric-value">{circadianData.acrophase_time || `${Math.floor(circadianData.acrophase_shift/60)}:${String(Math.round(circadianData.acrophase_shift%60)).padStart(2,'0')}`}</span>
+                  <span className="metric-label">Peak Time (Acrophase)</span>
+                </div>
               </div>
-              <div className="param-card">
-                <span className="param-label">Amplitude</span>
-                <span className="param-value">{circadianData.amplitude?.toFixed(2)}</span>
-                <span className="param-desc">Rhythm strength</span>
+              <div className="key-metric-card">
+                <div className="metric-icon"><Sunset size={20} /></div>
+                <div className="metric-content">
+                  <span className="metric-value">{circadianData.bathyphase_time || `${Math.floor(((circadianData.acrophase_shift + 720) % 1440)/60)}:${String(Math.round(((circadianData.acrophase_shift + 720) % 1440)%60)).padStart(2,'0')}`}</span>
+                  <span className="metric-label">Low Time (Bathyphase)</span>
+                </div>
               </div>
-              <div className="param-card">
-                <span className="param-label">Acrophase</span>
-                <span className="param-value">{circadianData.acrophase_shift?.toFixed(0)} min</span>
-                <span className="param-desc">Peak time shift</span>
+              <div className="key-metric-card">
+                <div className="metric-icon"><Activity size={20} /></div>
+                <div className="metric-content">
+                  <span className="metric-value">{circadianData.mesor?.toFixed(1)}</span>
+                  <span className="metric-label">Mesor (Baseline)</span>
+                </div>
               </div>
-              <div className="param-card">
-                <span className="param-label">RMSE</span>
-                <span className="param-value">{circadianData.rmse?.toFixed(4)}</span>
-                <span className="param-desc">Model fit error</span>
+              <div className="key-metric-card">
+                <div className="metric-icon"><TrendingUp size={20} /></div>
+                <div className="metric-content">
+                  <span className="metric-value">{circadianData.amplitude?.toFixed(1)}</span>
+                  <span className="metric-label">Amplitude</span>
+                </div>
               </div>
             </div>
           </div>
+
+          {/* Cosinor Fit Chart */}
+          {circadianData.cosinor_curve && circadianData.cosinor_curve.length > 0 && (
+            <div className="chart-card wide">
+              <h3><Waves size={16} /> Cosinor Rhythm Fit (24-Hour Pattern)</h3>
+              <ResponsiveContainer width="100%" height={300}>
+                <ComposedChart data={circadianData.cosinor_curve}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#333" />
+                  <XAxis 
+                    dataKey="hour" 
+                    tick={{ fill: '#888' }} 
+                    tickFormatter={(v) => `${Math.floor(v)}:00`}
+                    domain={[0, 24]}
+                    ticks={[0, 3, 6, 9, 12, 15, 18, 21, 24]}
+                  />
+                  <YAxis tick={{ fill: '#888' }} label={{ value: 'Activity Level', angle: -90, position: 'insideLeft', fill: '#888' }} />
+                  <Tooltip 
+                    contentStyle={{ backgroundColor: '#1a1a1a', border: '1px solid #d4a254' }}
+                    formatter={(value, name) => [value.toFixed(2), name === 'fitted' ? 'Cosinor Fit' : name]}
+                    labelFormatter={(v) => `Time: ${Math.floor(v)}:${String(Math.round((v % 1) * 60)).padStart(2, '0')}`}
+                  />
+                  <ReferenceLine y={circadianData.mesor} stroke={COLORS.success} strokeDasharray="5 5" label={{ value: 'Mesor', fill: '#888', position: 'right' }} />
+                  <ReferenceLine x={circadianData.acrophase_shift / 60} stroke={COLORS.danger} strokeDasharray="3 3" label={{ value: 'Peak', fill: '#ef4444', position: 'top' }} />
+                  <Area type="monotone" dataKey="fitted" stroke={COLORS.primary} fill={COLORS.primary} fillOpacity={0.3} strokeWidth={3} name="Cosinor Fit" />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          {/* Raw Data with Fit Overlay */}
+          {circadianData.raw_data && circadianData.raw_data.length > 0 && (
+            <div className="chart-card wide">
+              <h3><BarChart2 size={16} /> Activity Data vs Cosinor Model</h3>
+              <ResponsiveContainer width="100%" height={280}>
+                <ComposedChart data={circadianData.raw_data}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#333" />
+                  <XAxis 
+                    dataKey="hour" 
+                    tick={{ fill: '#888' }} 
+                    tickFormatter={(v) => `${Math.floor(v)}:00`}
+                    domain={[0, 24]}
+                  />
+                  <YAxis tick={{ fill: '#888' }} />
+                  <Tooltip 
+                    contentStyle={{ backgroundColor: '#1a1a1a', border: '1px solid #333' }}
+                    formatter={(value, name) => [value.toFixed(2), name === 'activity' ? 'Actual Activity' : 'Model Fit']}
+                  />
+                  <Scatter dataKey="activity" fill={COLORS.info} fillOpacity={0.5} name="Actual Activity" />
+                  <Line type="monotone" dataKey="fitted" stroke={COLORS.primary} strokeWidth={2} dot={false} name="Model Fit" />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+
+          {/* Hourly Activity Pattern */}
+          {circadianData.hourly_averages && circadianData.hourly_averages.length > 0 && (
+            <div className="charts-grid two-col">
+              <div className="chart-card">
+                <h3><BarChart2 size={16} /> Hourly Activity Averages</h3>
+                <ResponsiveContainer width="100%" height={250}>
+                  <BarChart data={circadianData.hourly_averages}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#333" />
+                    <XAxis dataKey="hour" tick={{ fill: '#888' }} tickFormatter={(v) => `${v}h`} />
+                    <YAxis tick={{ fill: '#888' }} />
+                    <Tooltip contentStyle={{ backgroundColor: '#1a1a1a', border: '1px solid #333' }} />
+                    <Bar dataKey="activity" fill={COLORS.purple} radius={[2, 2, 0, 0]} name="Avg Activity">
+                      {circadianData.hourly_averages.map((entry, i) => (
+                        <Cell 
+                          key={i} 
+                          fill={entry.hour >= Math.floor(circadianData.acrophase_shift/60) - 2 && 
+                                entry.hour <= Math.floor(circadianData.acrophase_shift/60) + 2 
+                                ? COLORS.primary : COLORS.purple} 
+                        />
+                      ))}
+                    </Bar>
+                  </BarChart>
+                </ResponsiveContainer>
+              </div>
+
+              {/* Model Quality Metrics */}
+              <div className="chart-card cosinor-quality">
+                <h3><Target size={16} /> Cosinor Model Quality</h3>
+                <div className="quality-metrics">
+                  <div className="quality-metric">
+                    <div className="quality-header">
+                      <span className="quality-label">R² (Variance Explained)</span>
+                      <span className={`quality-badge ${circadianData.fit_quality?.toLowerCase() || 'fair'}`}>
+                        {circadianData.fit_quality || 'N/A'}
+                      </span>
+                    </div>
+                    <div className="quality-bar">
+                      <div className="quality-fill" style={{ width: `${(circadianData.r_squared || 0) * 100}%` }}></div>
+                    </div>
+                    <span className="quality-value">{((circadianData.r_squared || 0) * 100).toFixed(1)}%</span>
+                  </div>
+                  <div className="quality-metric">
+                    <div className="quality-header">
+                      <span className="quality-label">RMSE (Fit Error)</span>
+                    </div>
+                    <span className="quality-value large">{circadianData.rmse?.toFixed(3)}</span>
+                  </div>
+                  <div className="quality-metric">
+                    <div className="quality-header">
+                      <span className="quality-label">Relative Amplitude</span>
+                    </div>
+                    <span className="quality-value large">{circadianData.relative_amplitude?.toFixed(1)}%</span>
+                  </div>
+                  <div className="quality-metric">
+                    <div className="quality-header">
+                      <span className="quality-label">Data Points</span>
+                    </div>
+                    <span className="quality-value large">{circadianData.data_points || 'N/A'}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Detailed Parameter Cards */}
+          <div className="circadian-params-detailed">
+            <div className="param-card-detailed">
+              <div className="param-icon"><Activity size={24} /></div>
+              <div className="param-info">
+                <span className="param-value">{circadianData.mesor?.toFixed(2)}</span>
+                <span className="param-label">Mesor</span>
+                <span className="param-desc">24-hour rhythm-adjusted mean (baseline activity level)</span>
+                {circadianData.mesor_se && <span className="param-se">SE: ±{circadianData.mesor_se.toFixed(2)}</span>}
+              </div>
+            </div>
+            <div className="param-card-detailed">
+              <div className="param-icon"><TrendingUp size={24} /></div>
+              <div className="param-info">
+                <span className="param-value">{circadianData.amplitude?.toFixed(2)}</span>
+                <span className="param-label">Amplitude</span>
+                <span className="param-desc">Half the peak-to-trough difference (rhythm strength)</span>
+                {circadianData.amplitude_se && <span className="param-se">SE: ±{circadianData.amplitude_se.toFixed(2)}</span>}
+              </div>
+            </div>
+            <div className="param-card-detailed">
+              <div className="param-icon"><Clock size={24} /></div>
+              <div className="param-info">
+                <span className="param-value">{circadianData.acrophase_time || `${Math.floor(circadianData.acrophase_shift/60)}:${String(Math.round(circadianData.acrophase_shift%60)).padStart(2,'0')}`}</span>
+                <span className="param-label">Acrophase</span>
+                <span className="param-desc">Time of peak activity ({circadianData.acrophase_shift?.toFixed(0)} minutes from midnight)</span>
+                {circadianData.acrophase_se && <span className="param-se">SE: ±{circadianData.acrophase_se.toFixed(0)} min</span>}
+              </div>
+            </div>
+            <div className="param-card-detailed">
+              <div className="param-icon"><Timer size={24} /></div>
+              <div className="param-info">
+                <span className="param-value">24h</span>
+                <span className="param-label">Period</span>
+                <span className="param-desc">Fixed circadian period (1440 minutes)</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Activity Statistics */}
+          {circadianData.activity_mean !== undefined && (
+            <div className="activity-stats">
+              <h4>Activity Statistics</h4>
+              <div className="stats-row-circadian">
+                <div className="stat-mini">
+                  <span className="stat-label">Mean</span>
+                  <span className="stat-value">{circadianData.activity_mean?.toFixed(2)}</span>
+                </div>
+                <div className="stat-mini">
+                  <span className="stat-label">Std Dev</span>
+                  <span className="stat-value">{circadianData.activity_std?.toFixed(2)}</span>
+                </div>
+                <div className="stat-mini">
+                  <span className="stat-label">Min</span>
+                  <span className="stat-value">{circadianData.activity_min?.toFixed(2)}</span>
+                </div>
+                <div className="stat-mini">
+                  <span className="stat-label">Max</span>
+                  <span className="stat-value">{circadianData.activity_max?.toFixed(2)}</span>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
