@@ -1,14 +1,43 @@
-import React, { useMemo } from 'react';
-import { useAnalysis } from '../App';
+import React, { useMemo, useEffect, useState } from 'react';
+import { useAuth, useAnalysis } from '../App';
 import { useNavigate } from 'react-router-dom';
 import { 
   Lightbulb, Moon, Brain, Clock, TrendingUp, AlertTriangle, 
-  CheckCircle, Target, Zap, Coffee, Bed, Activity, Heart
+  CheckCircle, Target, Zap, Coffee, Bed, Activity, Heart, RefreshCw
 } from 'lucide-react';
 
 const AnalysisPage = () => {
   const navigate = useNavigate();
-  const { sleepData, emotionData, circadianData } = useAnalysis();
+  const { token, BACKEND_URL } = useAuth();
+  const { sleepData, emotionData, circadianData, setSleepData, setEmotionData, setCircadianData, setFusionData } = useAnalysis();
+  const [loading, setLoading] = useState(true);
+
+  // Fetch fusion data on mount to get data from backend
+  useEffect(() => {
+    const fetchData = async () => {
+      if (!token) return;
+      setLoading(true);
+      try {
+        const response = await fetch(`${BACKEND_URL}/fusion`, {
+          headers: { 'Authorization': `Bearer ${token}` }
+        });
+        if (response.ok) {
+          const data = await response.json();
+          setFusionData(data);
+          if (data.fusion_summary) {
+            if (data.fusion_summary.sleep) setSleepData(data.fusion_summary.sleep);
+            if (data.fusion_summary.emotion) setEmotionData(data.fusion_summary.emotion);
+            if (data.fusion_summary.circadian) setCircadianData(data.fusion_summary.circadian);
+          }
+        }
+      } catch (err) {
+        console.error('Failed to fetch data:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchData();
+  }, [token]);
 
   const hasAnyData = sleepData || emotionData || circadianData;
 
