@@ -1,478 +1,30 @@
 
-# # backend/routers/sleep.py
-# from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
-# from fastapi.responses import JSONResponse
-# from auth import get_current_user, get_db
-# import os
-# import io
-# import json
-# import tempfile
-# from datetime import datetime
-# import numpy as np
-# import pandas as pd
-# import torch
-# import matplotlib
-# matplotlib.use("Agg")
-# import matplotlib.pyplot as plt
-# from scipy.signal import medfilt
-# import mne
-# from utils.history import save_history
-# from utils.files import save_upload_file
-
-# # Import your model architecture (create backend/models/tinysleepnet_model.py as previous)
-# from models.tinysleepnet_model import TinySleepNetV2
-
-# router = APIRouter(prefix="/analyze", tags=["Sleep Analysis"])
-
-# # Config
-# MODEL_PATH = "models/tinysleepnet_v2_best1.pth"
-# OUTPUT_DIR = "output"
-# EPOCH_SECONDS = 30
-# IDX2STAGE = {0: "W", 1: "N1", 2: "N2", 3: "N3", 4: "REM"}
-
-# os.makedirs(OUTPUT_DIR, exist_ok=True)
-
-# # --------------------------
-# # Model loader
-# # --------------------------
-# def load_sleep_model(model_path=MODEL_PATH):
-#     if not os.path.exists(model_path):
-#         print(f"❌ sleep model not found at {model_path}")
-#         return None
-#     try:
-#         ckpt = torch.load(model_path, map_location="cpu")
-#         # ckpt may be dict with "model" and "classes"
-#         if isinstance(ckpt, dict) and "model" in ckpt:
-#             n_classes = int(ckpt.get("classes", 5))
-#             model = TinySleepNetV2(n_classes=n_classes)
-#             model.load_state_dict(ckpt["model"])
-#         else:
-#             # assume ckpt is state_dict; default classes=5
-#             model = TinySleepNetV2(n_classes=5)
-#             model.load_state_dict(ckpt)
-#         model.eval()
-#         print("✅ TinySleepNet model loaded.")
-#         return model
-#     except Exception as e:
-#         print("❌ Error loading sleep model:", e)
-#         return None
-
-# SLEEP_MODEL = load_sleep_model()
-
-# # --------------------------
-# # Helpers: preprocessing
-# # --------------------------
-# def read_edf_to_epochs(edf_path, pick_channels=None, epoch_seconds=EPOCH_SECONDS, resample_to=None):
-#     """Return epochs array: (num_epochs, samples_per_epoch) and fs, start_time"""
-#     raw = mne.io.read_raw_edf(edf_path, preload=True)  # don't pass verbose to be compatible
-#     if resample_to:
-#         raw.resample(resample_to)
-#     if pick_channels:
-#         raw.pick_channels([ch for ch in pick_channels if ch in raw.ch_names])
-#     else:
-#         # default: try common EEG channels
-#         for ch in ["EEG Fpz-Cz", "EEG Pz-Oz", "Fpz-Cz", "C3-A2", "C3-M2"]:
-#             if ch in raw.ch_names:
-#                 raw.pick_channels([ch])
-#                 break
-#         else:
-#             # pick first channel
-#             raw.pick_channels([raw.ch_names[0]])
-#     fs = int(raw.info["sfreq"])
-#     samples_per_epoch = int(fs * epoch_seconds)
-#     data = raw.get_data().squeeze()
-#     n_epochs = len(data) // samples_per_epoch
-#     if n_epochs == 0:
-#         raise ValueError("EDF too short or sampling rate incorrect resulting in 0 epochs.")
-#     # Trim to full epochs
-#     data = data[: n_epochs * samples_per_epoch]
-#     epochs = data.reshape(n_epochs, samples_per_epoch)
-#     # per-epoch z-score (common preprocessing used during training)
-#     eps = 1e-6
-#     mu = epochs.mean(axis=1, keepdims=True)
-#     sd = epochs.std(axis=1, keepdims=True) + eps
-#     epochs = (epochs - mu) / sd
-#     start_time = None
-#     if raw.info.get("meas_date"):
-#         start_time = raw.info["meas_date"]
-#     return epochs.astype(np.float32), fs, start_time
-
-# # --------------------------
-# # Helpers: inference & post
-# # --------------------------
-# def infer_epochs_numpy(model, epochs_np, batch_size=64):
-#     """
-#     epochs_np: (N, samples) float32
-#     Returns predicted labels (ints) and raw logits/probs.
-#     """
-#     model = SLEEP_MODEL
-#     if model is None:
-#         raise RuntimeError("Sleep model not loaded.")
-#     device = torch.device("cpu")
-#     model.to(device)
-#     N, S = epochs_np.shape
-#     # reshape to (B, 1, S)
-#     preds = []
-#     probs = []
-#     with torch.no_grad():
-#         for i in range(0, N, batch_size):
-#             xb = epochs_np[i : i + batch_size]
-#             xb_t = torch.from_numpy(xb).unsqueeze(1).to(device)  # (B,1,S)
-#             logits = model(xb_t)  # (B, num_classes)
-#             soft = torch.softmax(logits, dim=1).cpu().numpy()
-#             labs = soft.argmax(axis=1)
-#             preds.append(labs)
-#             probs.append(soft)
-#     preds = np.concatenate(preds, axis=0)
-#     probs = np.concatenate(probs, axis=0)
-#     return preds, probs
-
-# def median_smooth(preds, kernel_size=5):
-#     # map labels to ints if necessary and apply median filter
-#     return medfilt(preds.astype(np.int32), kernel_size=kernel_size)
-
-# def trim_long_wake(preds, max_wake_fraction=0.6):
-#     """
-#     If the whole-night shows excessive wake, attempt to trim to in-bed window:
-#     keep longest continuous non-long-wake window. Returns trimmed indices mask.
-#     """
-#     N = len(preds)
-#     is_sleep = preds != 0  # not 'W'
-#     # find longest contiguous block where sleep OR allow short wakes inside
-#     # we'll look for the longest run of indices where the moving window of size 10% of N has >20% sleep
-#     # fallback: return full mask
-#     win = max(1, N // 10)
-#     best_i, best_len = 0, 0
-#     for i in range(0, N, max(1, win // 2)):
-#         j = i
-#         while j < N and np.mean(is_sleep[i:j+1]) > 0.05:
-#             j += 1
-#         length = j - i
-#         if length > best_len:
-#             best_len = length
-#             best_i = i
-#     if best_len < N * 0.2:
-#         # couldn't find; return no trim
-#         return np.ones(N, dtype=bool)
-#     mask = np.zeros(N, dtype=bool)
-#     mask[best_i: best_i + best_len] = True
-#     return mask
-
-# def compute_run_lengths(labels):
-#     """Return dict: stage -> list of run lengths (epochs)"""
-#     runs = {}
-#     if len(labels) == 0:
-#         return runs
-#     cur = labels[0]
-#     cnt = 1
-#     for a in labels[1:]:
-#         if a == cur:
-#             cnt += 1
-#         else:
-#             runs.setdefault(cur, []).append(cnt)
-#             cur = a
-#             cnt = 1
-#     runs.setdefault(cur, []).append(cnt)
-#     return runs
-
-# # --------------------------
-# # Metric calculators
-# # --------------------------
-# def compute_sleep_metrics(preds, epoch_seconds=EPOCH_SECONDS, true_labels=None):
-#     """
-#     preds: array of ints (0..4) mapping to IDX2STAGE
-#     true_labels: optional (same shape)
-#     Returns dict with many metrics.
-#     """
-#     N = len(preds)
-#     stage_names = [IDX2STAGE[i] for i in range(len(IDX2STAGE))]
-#     counts = {IDX2STAGE[i]: int(np.sum(preds == i)) for i in IDX2STAGE}
-#     non_wake_epochs = N - counts.get("W", 0)
-#     total_sleep_minutes = non_wake_epochs * epoch_seconds / 60.0
-#     sleep_eff = (non_wake_epochs / N) * 100.0 if N>0 else 0.0
-
-#     # Sleep onset latency: first non-W epoch index * epoch_seconds (minutes)
-#     sol_idx = np.argmax(preds != 0) if np.any(preds != 0) else None
-#     sol_minutes = (sol_idx * epoch_seconds / 60.0) if sol_idx is not None and np.any(preds != 0) else None
-
-#     # Sleep offset (last non-W)
-#     if np.any(preds != 0):
-#         last_sleep_idx = np.max(np.where(preds != 0)[0])
-#     else:
-#         last_sleep_idx = None
-
-#     # WASO: wake epochs between sleep onset and sleep offset
-#     if sol_idx is not None and last_sleep_idx is not None:
-#         waso_epochs = int(np.sum(preds[sol_idx:last_sleep_idx+1] == 0))
-#         waso_minutes = waso_epochs * epoch_seconds / 60.0
-#     else:
-#         waso_minutes = None
-
-#     # REM latency: first REM index after sleep onset
-#     rem_indices = np.where(preds == 4)[0]
-#     rem_latency_min = None
-#     if sol_idx is not None and rem_indices.size > 0:
-#         after_sol = rem_indices[rem_indices >= sol_idx]
-#         if after_sol.size:
-#             rem_latency_min = (after_sol[0] - sol_idx) * epoch_seconds / 60.0
-
-#     # Stage percentages
-#     percentages = {k: round(v / N * 100.0, 2) for k, v in counts.items()}
-
-#     # fragmentation: number of transitions / total sleep minutes
-#     transitions = int(np.sum(preds[:-1] != preds[1:]))
-#     fragmentation = transitions / max(1, total_sleep_minutes)
-
-#     # run-length metrics
-#     runs = compute_run_lengths(preds)
-#     stage_stability = {}
-#     for idx, runs_list in runs.items():
-#         name = IDX2STAGE.get(idx, str(idx))
-#         stage_stability[name] = {
-#             "mean_duration_epochs": float(np.mean(runs_list)),
-#             "mean_duration_minutes": float(np.mean(runs_list) * epoch_seconds / 60.0),
-#             "count": int(len(runs_list))
-#         }
-
-#     # cycles (very simple): count REM bouts separated by >= 3 epochs non-REM (approx)
-#     rem_bouts = 0
-#     last_rem = -999
-#     for ri in rem_indices:
-#         if ri - last_rem > 3:
-#             rem_bouts += 1
-#         last_rem = ri
-
-#     scores = {
-#         "efficiency_score": round(min(100.0, sleep_eff), 2),
-#         "deep_sleep_score": round(percentages.get("N3", 0.0), 2),
-#         "rem_sleep_score": round(percentages.get("REM", 0.0), 2),
-#         "continuity_score": round(max(0.0, 100.0 - fragmentation*10.0), 2),
-#         "overall_score": round((min(100, sleep_eff) * 0.6 + percentages.get("N3",0)*0.25 + percentages.get("REM",0)*0.15), 2)
-#     }
-
-#     result = {
-#         "total_epochs": int(N),
-#         "total_sleep_minutes": round(float(total_sleep_minutes), 2),
-#         "sleep_efficiency_%": round(float(sleep_eff), 2),
-#         "stage_counts": counts,
-#         "stage_percentages": percentages,
-#         "sleep_onset_latency_minutes": round(sol_minutes, 2) if sol_minutes is not None else None,
-#         "waso_minutes": round(waso_minutes, 2) if waso_minutes is not None else None,
-#         "rem_latency_minutes": round(rem_latency_min, 2) if rem_latency_min is not None else None,
-#         "transitions": transitions,
-#         "fragmentation_index": round(fragmentation, 4),
-#         "stage_stability": stage_stability,
-#         "estimated_cycles": int(rem_bouts),
-#         "scores": scores,
-#     }
-
-#     if true_labels is not None and len(true_labels) == N:
-#         acc = float(np.mean(true_labels == preds))
-#         result["accuracy_vs_hypnogram"] = round(acc, 4)
-
-#     return result
-
-# # --------------------------
-# # Plotting: hypnogram
-# # --------------------------
-# def plot_hypnogram(preds, out_path, epoch_seconds=EPOCH_SECONDS, true_preds=None, fs=None):
-#     # preds: ints
-#     n = len(preds)
-#     times = np.arange(0, n*epoch_seconds, epoch_seconds) / 3600.0  # hours
-#     # map stages to numeric sleep plotting y-values (higher at top)
-#     mapping = {"W": 4, "N1": 3, "N2": 2, "N3": 1, "REM": 0}
-#     y = [mapping[IDX2STAGE[int(p)]] for p in preds]
-#     plt.figure(figsize=(12,3))
-#     plt.step(times, y, where="post")
-#     plt.ylim(-0.5, 4.5)
-#     plt.yticks([0,1,2,3,4], ["REM","N3","N2","N1","W"])
-#     plt.xlabel("Time (hours)")
-#     plt.title("Hypnogram (predicted)")
-#     plt.grid(axis="x", alpha=0.3)
-#     if true_preds is not None:
-#         # overlay transparency of true vs pred mismatches
-#         mism = (np.array(true_preds) != np.array(preds))
-#         for i in range(n):
-#             if mism[i]:
-#                 plt.axvspan(i*epoch_seconds/3600.0, (i+1)*epoch_seconds/3600.0, color="red", alpha=0.08)
-#     plt.tight_layout()
-#     plt.savefig(out_path, dpi=150)
-#     plt.close()
-
-# # --------------------------
-# # Main endpoint
-# # --------------------------
-# @router.post("/sleep")
-# def analyze_sleep(
-#     file: UploadFile = File(...),
-#     hypno_file: UploadFile | None = File(None),
-#     current_user: str = Depends(get_current_user)
-# ):
-#     """Full sleep analysis endpoint. Upload EDF; optional hypnogram EDF to compute accuracy."""
-#     if SLEEP_MODEL is None:
-#         raise HTTPException(status_code=500, detail="Sleep model not loaded on server.")
-
-#     timestamp = datetime.utcnow().isoformat().replace(":", "-")
-#     # create temp files
-#     tmp_dir = tempfile.mkdtemp(prefix="sleep_")
-#     try:
-#         saved_path = os.path.join(tmp_dir, file.filename)
-#         with open(saved_path, "wb") as f:
-#             f.write(file.file.read())
-
-#         hypno_path = None
-#         if hypno_file is not None:
-#             hypno_path = os.path.join(tmp_dir, hypno_file.filename)
-#             with open(hypno_path, "wb") as f:
-#                 f.write(hypno_file.file.read())
-
-#         # Preprocess EDF -> epochs
-#         try:
-#             epochs, fs, start_time = read_edf_to_epochs(saved_path)
-#         except Exception as e:
-#             raise HTTPException(status_code=400, detail=f"Error reading EDF: {e}")
-
-#         # Run inference
-#         preds_int, probs = infer_epochs_numpy(SLEEP_MODEL, epochs)
-#         # smoothing
-#         preds_sm = median_smooth(preds_int, kernel_size=5)
-#         # optional trim if majority wake
-#         if np.mean(preds_sm == 0) > 0.7:
-#             mask = trim_long_wake(preds_sm, max_wake_fraction=0.6)
-#             if mask.sum() < len(preds_sm):
-#                 # apply trimming
-#                 keep_idx = np.where(mask)[0]
-#                 preds_trimmed = preds_sm[keep_idx]
-#                 used_preds = preds_trimmed
-#             else:
-#                 used_preds = preds_sm
-#         else:
-#             used_preds = preds_sm
-
-#         # If hypno provided, load ground truth labels (try read annotations)
-#         true_labels = None
-#         if hypno_path is not None:
-#             try:
-#                 # mne can read annotations from hypnogram EDF, or the hypno may be annotations file
-#                 try:
-#                     ann = mne.read_annotations(hypno_path)
-#                 except TypeError:
-#                     # older/newer mne versions: fallback to read_raw_edf+annotations
-#                     raw_h = mne.io.read_raw_edf(hypno_path, preload=True)
-#                     ann = raw_h.annotations
-#                 # convert annotations to epoch labels if possible (labels named 'Sleep stage W' etc.)
-#                 # We'll map common labels to our indices
-#                 label_map = {
-#                     "W": 0, "Wake": 0, "WAKE": 0, "Waking": 0,
-#                     "N1": 1, "N2": 2, "N3": 3, "R": 4, "REM": 4, "Sleep stage R": 4
-#                 }
-#                 # build a per-epoch vector matching our epoch length
-#                 # Determine annotation times and convert to epoch indices
-#                 hypno_epochs = np.zeros(len(used_preds), dtype=int)  # default wake
-#                 for desc, onset, dur in zip(ann.description, ann.onset, ann.duration):
-#                     # onset is seconds relative to hypno recording start
-#                     start_epoch = int(onset // EPOCH_SECONDS)
-#                     end_epoch = int((onset + dur) // EPOCH_SECONDS) + 1
-#                     mapped = None
-#                     for k in label_map:
-#                         if k.lower() in str(desc).lower():
-#                             mapped = label_map[k]
-#                             break
-#                     if mapped is None:
-#                         # try numeric stage codes
-#                         try:
-#                             mapped = int(str(desc))
-#                         except:
-#                             continue
-#                     # clip
-#                     start_epoch = max(0, start_epoch)
-#                     end_epoch = min(len(hypno_epochs), end_epoch)
-#                     hypno_epochs[start_epoch:end_epoch] = mapped
-#                 true_labels = hypno_epochs
-#             except Exception as e:
-#                 # cannot parse hypnogram; ignore but log
-#                 print("⚠️ could not parse hypnogram annotations:", e)
-#                 true_labels = None
-
-#         # compute metrics
-#         metrics = compute_sleep_metrics(used_preds, epoch_seconds=EPOCH_SECONDS, true_labels=true_labels)
-
-#         # save outputs: CSV per-epoch, JSON summary, PNG hypnogram
-#         out_base = f"sleep_{current_user}_{timestamp}"
-#         csv_path = os.path.join(OUTPUT_DIR, f"{out_base}_stage_report.csv")
-#         json_path = os.path.join(OUTPUT_DIR, f"{out_base}_summary.json")
-#         hypno_png = os.path.join(OUTPUT_DIR, f"{out_base}_hypnogram.png")
-
-#         # per-epoch dataframe
-#         rows = []
-#         for i in range(len(used_preds)):
-#             rows.append({
-#                 "epoch_index": int(i),
-#                 "start_time_seconds": int(i * EPOCH_SECONDS),
-#                 "pred_stage": IDX2STAGE[int(used_preds[i])],
-#                 "pred_label": int(used_preds[i]),
-#                 "prob_max": float(np.max(probs[i]) if i < probs.shape[0] else float("nan"))
-#             })
-#         df = pd.DataFrame(rows)
-#         df.to_csv(csv_path, index=False)
-
-#         # plot hypnogram
-#         plot_hypnogram(used_preds, hypno_png, epoch_seconds=EPOCH_SECONDS, true_preds=true_labels, fs=fs)
-
-#         # write JSON summary
-#         metrics["hypnogram_image"] = f"/{hypno_png}" if hypno_png.startswith(OUTPUT_DIR) else hypno_png
-#         metrics["per_epoch_csv"] = f"/{csv_path}" if csv_path.startswith(OUTPUT_DIR) else csv_path
-#         metrics["user"] = current_user
-#         metrics["timestamp"] = datetime.utcnow().isoformat()
-
-#         with open(json_path, "w") as jf:
-#             json.dump(metrics, jf, indent=2)
-
-#         # Save to DB history table (same pattern you used earlier)
-#         try:
-#             conn = get_db()
-#             conn.execute(
-#                 "INSERT INTO history (username, file_type, result_json, created_at) VALUES (?,?,?,?)",
-#                 (current_user, "sleep", json.dumps(metrics), datetime.utcnow().isoformat())
-#             )
-#             conn.commit()
-#             conn.close()
-#         except Exception as e:
-#             print("⚠️ Failed to save to history DB:", e)
-
-#         resp = {"status": "success", "data": metrics}
-#         return JSONResponse(content=resp)
-
-#     finally:
-#         try:
-#             # cleanup temp dir
-#             for f in os.listdir(tmp_dir):
-#                 os.remove(os.path.join(tmp_dir, f))
-#             os.rmdir(tmp_dir)
-#         except Exception:
-#             pass
-# backend/routers/sleep.py
 from fastapi import APIRouter, UploadFile, File, Depends, HTTPException
 from fastapi.responses import JSONResponse
 from auth import get_current_user
-import os, json, tempfile
+
+import os
 from datetime import datetime
+from typing import Optional, Tuple
+
 import numpy as np
 import pandas as pd
 import torch
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+
 from scipy.signal import medfilt
 import mne
 
-# utils
 from utils.history import save_history
 from utils.files import save_upload_file
-
-# model
 from models.tinysleepnet_model import TinySleepNetV2
 
+# -------------------------------------------------------------------
+# ROUTER & CONFIG
+# -------------------------------------------------------------------
 router = APIRouter(prefix="/analyze", tags=["Sleep Analysis"])
 
 MODEL_PATH = "models/tinysleepnet_v2_best1.pth"
@@ -480,21 +32,27 @@ OUTPUT_DIR = "output"
 EPOCH_SECONDS = 30
 IDX2STAGE = {0: "W", 1: "N1", 2: "N2", 3: "N3", 4: "REM"}
 
+# Folder where Sleep Cassette hypnogram EDFs live (optional)
+SLEEP_CASS_HYPNO_DIR = "/Users/noel/Downloads/Chroo/data/hypno_data"
+
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-# --------------------
-# Load model
-# --------------------
-def load_sleep_model():
+# -------------------------------------------------------------------
+# MODEL LOADING
+# -------------------------------------------------------------------
+def load_sleep_model() -> Optional[torch.nn.Module]:
+    if not os.path.exists(MODEL_PATH):
+        print(f"❌ Sleep model not found at {MODEL_PATH}")
+        return None
     try:
         ckpt = torch.load(MODEL_PATH, map_location="cpu")
         if isinstance(ckpt, dict) and "model" in ckpt:
-            model = TinySleepNetV2(n_classes=int(ckpt.get("classes", 5)))
+            n_classes = int(ckpt.get("classes", 5))
+            model = TinySleepNetV2(n_classes=n_classes)
             model.load_state_dict(ckpt["model"])
         else:
             model = TinySleepNetV2(n_classes=5)
             model.load_state_dict(ckpt)
-
         model.eval()
         print("✅ TinySleepNet model loaded.")
         return model
@@ -502,15 +60,25 @@ def load_sleep_model():
         print("❌ Failed to load TinySleepNet:", e)
         return None
 
+
 SLEEP_MODEL = load_sleep_model()
 
-# --------------------
-# EDF → epochs
-# --------------------
-def read_edf_to_epochs(edf_path):
-    raw = mne.io.read_raw_edf(edf_path, preload=True)
-    # pick EEG channel
-    for ch in ["EEG Fpz-Cz", "EEG Pz-Oz", "Fpz-Cz"]:
+# -------------------------------------------------------------------
+# EDF → EPOCHS
+# -------------------------------------------------------------------
+def read_edf_to_epochs(edf_path: str) -> Tuple[np.ndarray, int, float]:
+    """
+    Load PSG EDF and convert to 30s epochs with per-epoch z-score.
+
+    Returns:
+        epochs: (N, samples_per_epoch)
+        fs: sampling frequency
+        recording_duration: seconds
+    """
+    raw = mne.io.read_raw_edf(edf_path, preload=True, verbose=False)
+
+    # Try to pick a standard EEG channel
+    for ch in ["EEG Fpz-Cz", "EEG Pz-Oz", "Fpz-Cz", "C3-A2", "C3-M2"]:
         if ch in raw.ch_names:
             raw.pick_channels([ch])
             break
@@ -518,131 +86,514 @@ def read_edf_to_epochs(edf_path):
         raw.pick_channels([raw.ch_names[0]])
 
     fs = int(raw.info["sfreq"])
-    samples = int(fs * EPOCH_SECONDS)
+    samples_per_epoch = int(fs * EPOCH_SECONDS)
     data = raw.get_data().squeeze()
 
-    n_epochs = len(data) // samples
-    data = data[: n_epochs * samples]
-    epochs = data.reshape(n_epochs, samples)
+    n_epochs = len(data) // samples_per_epoch
+    if n_epochs == 0:
+        raise ValueError("Recording too short for even one 30s epoch.")
 
-    # per-epoch standardization
+    data = data[: n_epochs * samples_per_epoch]
+    epochs = data.reshape(n_epochs, samples_per_epoch)
+
+    # Per-epoch standardization
     mu = epochs.mean(axis=1, keepdims=True)
     sd = epochs.std(axis=1, keepdims=True) + 1e-6
     epochs = (epochs - mu) / sd
 
-    return epochs.astype(np.float32), fs
+    recording_duration = n_epochs * EPOCH_SECONDS
+    return epochs.astype(np.float32), fs, recording_duration
 
-# --------------------
-# Run inference
-# --------------------
-def infer_epochs_numpy(epochs):
+# -------------------------------------------------------------------
+# INFERENCE
+# -------------------------------------------------------------------
+def predict_epochs(epochs: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Run TinySleepNet on epochs → predicted labels + probabilities.
+    epochs: (N, samples)
+    """
     model = SLEEP_MODEL
     if model is None:
-        raise RuntimeError("Model not loaded")
+        raise RuntimeError("Sleep model not loaded")
 
-    preds, probs = [], []
+    preds_list = []
+    probs_list = []
+    model.eval()
+
     with torch.no_grad():
         for i in range(0, len(epochs), 64):
-            xb = torch.from_numpy(epochs[i:i+64]).unsqueeze(1).float()
+            batch = epochs[i : i + 64]
+            xb = torch.from_numpy(batch).unsqueeze(1).float()  # (B,1,S)
             out = model(xb)
-            soft = torch.softmax(out, dim=1).numpy()
-            preds.append(soft.argmax(axis=1))
-            probs.append(soft)
+            soft = torch.softmax(out, dim=1).cpu().numpy()
+            preds_list.append(soft.argmax(axis=1))
+            probs_list.append(soft)
 
-    return np.concatenate(preds), np.concatenate(probs)
+    preds = np.concatenate(preds_list, axis=0)
+    probs = np.concatenate(probs_list, axis=0)
+    return preds, probs
 
-# --------------------
-# Metrics
-# --------------------
-def compute_sleep_metrics(preds):
+# -------------------------------------------------------------------
+# METRICS (FULLY DETAILED FOR MAIN SLEEP)
+# -------------------------------------------------------------------
+def compute_run_lengths(labels: np.ndarray) -> dict:
+    """Return dict: stage(int) -> list of run lengths (epochs)."""
+    runs = {}
+    if len(labels) == 0:
+        return runs
+    cur = int(labels[0])
+    cnt = 1
+    for a in labels[1:]:
+        a = int(a)
+        if a == cur:
+            cnt += 1
+        else:
+            runs.setdefault(cur, []).append(cnt)
+            cur = a
+            cnt = 1
+    runs.setdefault(cur, []).append(cnt)
+    return runs
+
+
+def compute_sleep_metrics(
+    preds: np.ndarray,
+    epoch_seconds: int = EPOCH_SECONDS,
+) -> dict:
+    """
+    Compute detailed clinical-style metrics from stage labels (0=W,1=N1,2=N2,3=N3,4=REM).
+    """
+    preds = np.asarray(preds, dtype=int)
     N = len(preds)
+
     counts = {IDX2STAGE[i]: int(np.sum(preds == i)) for i in IDX2STAGE}
-    non_wake = N - counts["W"]
-    sleep_minutes = non_wake * EPOCH_SECONDS / 60
-    eff = non_wake / N * 100
+    non_wake = N - counts.get("W", 0)
+    total_sleep_minutes = non_wake * epoch_seconds / 60.0
+    sleep_eff = (non_wake / N * 100.0) if N > 0 else 0.0
 
-    percentages = {k: round(v / N * 100, 2) for k, v in counts.items()}
-    transitions = int(np.sum(preds[:-1] != preds[1:]))
+    # Sleep onset latency = first non-W
+    sol_idx = np.argmax(preds != 0) if np.any(preds != 0) else None
+    sol_minutes = (
+        sol_idx * epoch_seconds / 60.0
+        if sol_idx is not None and np.any(preds != 0)
+        else None
+    )
 
-    metrics = {
-        "total_epochs": N,
-        "total_sleep_minutes": round(sleep_minutes, 2),
-        "sleep_efficiency_%": round(eff, 2),
-        "stage_counts": counts,
-        "stage_percentages": percentages,
-        "transitions": transitions,
+    # Sleep offset latency (last non-W)
+    if np.any(preds != 0):
+        last_sleep_idx = int(np.max(np.where(preds != 0)[0]))
+    else:
+        last_sleep_idx = None
+
+    # WASO: wake between sleep onset and offset
+    if sol_idx is not None and last_sleep_idx is not None:
+        waso_epochs = int(np.sum(preds[sol_idx : last_sleep_idx + 1] == 0))
+        waso_minutes = waso_epochs * epoch_seconds / 60.0
+    else:
+        waso_minutes = None
+
+    # REM latency: first REM after sleep onset
+    rem_indices = np.where(preds == 4)[0]
+    rem_latency_min = None
+    if sol_idx is not None and rem_indices.size > 0:
+        after_sol = rem_indices[rem_indices >= sol_idx]
+        if after_sol.size:
+            rem_latency_min = (after_sol[0] - sol_idx) * epoch_seconds / 60.0
+
+    # Stage percentages
+    if N > 0:
+        percentages = {k: round(v / N * 100.0, 2) for k, v in counts.items()}
+    else:
+        percentages = {k: 0.0 for k in counts}
+
+    # Fragmentation index: transitions / total_sleep_minutes
+    transitions = int(np.sum(preds[:-1] != preds[1:])) if N > 1 else 0
+    if total_sleep_minutes > 0:
+        fragmentation = transitions / total_sleep_minutes
+    else:
+        fragmentation = 0.0
+
+    # Run-length metrics (stage stability)
+    runs = compute_run_lengths(preds)
+    stage_stability = {}
+    for idx, run_list in runs.items():
+        name = IDX2STAGE.get(idx, str(idx))
+        stage_stability[name] = {
+            "mean_duration_epochs": float(np.mean(run_list)),
+            "mean_duration_minutes": float(np.mean(run_list) * epoch_seconds / 60.0),
+            "count": int(len(run_list)),
+        }
+
+    # Crude REM cycle estimate = REM bouts separated by >=3 epochs
+    rem_bouts = 0
+    last_rem = -999
+    for ri in rem_indices:
+        if ri - last_rem > 3:
+            rem_bouts += 1
+        last_rem = ri
+
+    # Composite scores
+    scores = {
+        "efficiency_score": round(min(100.0, sleep_eff), 2),
+        "deep_sleep_score": round(percentages.get("N3", 0.0), 2),
+        "rem_sleep_score": round(percentages.get("REM", 0.0), 2),
+        "continuity_score": round(max(0.0, 100.0 - fragmentation * 10.0), 2),
+        "overall_score": round(
+            min(100.0, sleep_eff) * 0.6
+            + percentages.get("N3", 0.0) * 0.25
+            + percentages.get("REM", 0.0) * 0.15,
+            2,
+        ),
     }
 
-    return metrics
+    return {
+        "total_epochs": int(N),
+        "total_sleep_minutes": round(float(total_sleep_minutes), 2),
+        "sleep_efficiency_%": round(float(sleep_eff), 2),
+        "stage_counts": counts,
+        "stage_percentages": percentages,
+        "sleep_onset_latency_minutes": round(sol_minutes, 2) if sol_minutes is not None else None,
+        "waso_minutes": round(waso_minutes, 2) if waso_minutes is not None else None,
+        "rem_latency_minutes": round(rem_latency_min, 2) if rem_latency_min is not None else None,
+        "transitions": transitions,
+        "fragmentation_index": round(fragmentation, 4),
+        "stage_stability": stage_stability,
+        "estimated_cycles": int(rem_bouts),
+        "scores": scores,
+    }
 
-# --------------------
-# Plot hypnogram
-# --------------------
-def plot_hypnogram(preds, path):
+# -------------------------------------------------------------------
+# MAIN SLEEP WINDOW DETECTION
+# -------------------------------------------------------------------
+def detect_main_sleep_window(
+    labels: np.ndarray,
+    epoch_seconds: int = EPOCH_SECONDS,
+    min_block_minutes: float = 60.0,
+) -> Tuple[int, int, bool]:
+    """
+    Detect the main consolidated sleep period:
+    - All labels >0 are "sleep"
+    - Group into blocks of contiguous sleep with gaps < 10 epochs (~5min)
+    - Pick the longest block with duration >= min_block_minutes
+    - Expand window by 10 epochs on each side (if possible)
+    Returns: (start_idx, end_idx, has_window)
+    """
+    labels = np.asarray(labels, dtype=int)
+    N = len(labels)
+    if N == 0:
+        return 0, 0, False
+
+    sleep_mask = labels > 0
+    if not np.any(sleep_mask):
+        return 0, 0, False
+
+    segments = []
+    in_seg = False
+    start = 0
+    gap_limit = 10  # epochs
+
+    i = 0
+    while i < N:
+        if sleep_mask[i] and not in_seg:
+            in_seg = True
+            start = i
+            i += 1
+        elif in_seg:
+            j = i
+            gap = 0
+            while j < N:
+                if sleep_mask[j]:
+                    j += 1
+                else:
+                    gap += 1
+                    if gap > gap_limit:
+                        break
+                    j += 1
+            end = j - 1
+            segments.append((start, end))
+            in_seg = False
+            i = j + 1
+        else:
+            i += 1
+
+    if not segments:
+        idx = np.where(sleep_mask)[0]
+        return int(idx[0]), int(idx[-1]), True
+
+    best_seg = max(segments, key=lambda x: x[1] - x[0] + 1)
+    start_idx, end_idx = best_seg
+    duration_min = (end_idx - start_idx + 1) * epoch_seconds / 60.0
+
+    if duration_min < min_block_minutes:
+        idx = np.where(sleep_mask)[0]
+        return int(idx[0]), int(idx[-1]), True
+
+    pad = 10
+    start_idx = max(0, start_idx - pad)
+    end_idx = min(N - 1, end_idx + pad)
+
+    return int(start_idx), int(end_idx), True
+
+# -------------------------------------------------------------------
+# HYPNOGRAM HANDLING (OPTIONAL, FOR ACCURACY ONLY)
+# -------------------------------------------------------------------
+def load_hypnogram_mne(hyp_path: str, n_epochs: int) -> Optional[np.ndarray]:
+    """Try to load hypnogram using MNE annotations."""
+    try:
+        raw_h = mne.io.read_raw_edf(hyp_path, preload=False, verbose=False)
+        ann = raw_h.annotations
+        labels = np.zeros(n_epochs, dtype=int)
+
+        def map_desc(desc: str) -> Optional[int]:
+            d = desc.strip().upper()
+            if "SLEEP STAGE" in d:
+                if "W" in d:
+                    return 0
+                elif "1" in d:
+                    return 1
+                elif "2" in d:
+                    return 2
+                elif "3" in d or "4" in d:
+                    return 3
+                elif "R" in d:
+                    return 4
+                elif "?" in d:
+                    return 0
+            return None
+
+        for onset, duration, desc in zip(ann.onset, ann.duration, ann.description):
+            stage = map_desc(str(desc))
+            if stage is None:
+                continue
+            start_epoch = int(onset // EPOCH_SECONDS)
+            end_epoch = int((onset + duration) // EPOCH_SECONDS) + 1
+            if end_epoch <= 0 or start_epoch >= n_epochs:
+                continue
+            start_epoch = max(0, start_epoch)
+            end_epoch = min(n_epochs, end_epoch)
+            labels[start_epoch:end_epoch] = stage
+
+        if np.sum(labels > 0) == 0:
+            print("⚠️ MNE hypnogram has no non-wake stages, ignoring.")
+            return None
+
+        print("✅ Loaded hypnogram via MNE")
+        return labels
+    except Exception as e:
+        print(f"⚠️ MNE hypnogram loader failed: {e}")
+        return None
+
+
+def get_hypnogram_labels(
+    hyp_path: str,
+    n_epochs: int,
+) -> Optional[np.ndarray]:
+    """Unified hypnogram loader (currently only MNE)."""
+    return load_hypnogram_mne(hyp_path, n_epochs)
+
+
+def auto_match_hypnogram(psg_path: str) -> Optional[str]:
+    """
+    Sleep Cassette naming:
+      PSG : SC4001E0-PSG.edf
+      HYPNO: SC4001EC-Hypnogram.edf
+    We match on the first 6 chars, e.g. SC4001.
+    """
+    base = os.path.basename(psg_path)
+    if not base.upper().startswith("SC") or len(base) < 6:
+        return None
+
+    key = base[:6]
+    if not os.path.isdir(SLEEP_CASS_HYPNO_DIR):
+        return None
+
+    try:
+        for f in os.listdir(SLEEP_CASS_HYPNO_DIR):
+            if (
+                f.startswith(key)
+                and "HYPNOGRAM" in f.upper()
+                and f.lower().endswith(".edf")
+            ):
+                return os.path.join(SLEEP_CASS_HYPNO_DIR, f)
+    except Exception as e:
+        print(f"⚠️ auto_match_hypnogram error: {e}")
+        return None
+
+    return None
+
+# -------------------------------------------------------------------
+# PLOTTING (MAIN SLEEP ONLY)
+# -------------------------------------------------------------------
+def plot_hypnogram(
+    labels: np.ndarray,
+    out_path: str,
+    epoch_seconds: int = EPOCH_SECONDS,
+    title_suffix: str = "",
+):
+    labels = np.asarray(labels, dtype=int)
+    n = len(labels)
+    t_hours = np.arange(0, n * epoch_seconds, epoch_seconds) / 3600.0
+
     mapping = {"W": 4, "N1": 3, "N2": 2, "N3": 1, "REM": 0}
-    y = [mapping[IDX2STAGE[int(p)]] for p in preds]
-    t = np.arange(0, len(preds)*EPOCH_SECONDS, EPOCH_SECONDS) / 3600
+    y = [mapping[IDX2STAGE[int(p)]] for p in labels]
 
-    plt.figure(figsize=(12,3))
-    plt.step(t, y, where="post")
+    plt.figure(figsize=(12, 3))
+    plt.step(t_hours, y, where="post")
     plt.ylim(-0.5, 4.5)
-    plt.yticks([0,1,2,3,4], ["REM","N3","N2","N1","W"])
-    plt.grid(alpha=0.3)
-    plt.title("Hypnogram")
+    plt.yticks([0, 1, 2, 3, 4], ["REM", "N3", "N2", "N1", "W"])
+    plt.xlabel("Time (hours)")
+    plt.title("Hypnogram" + title_suffix)
+    plt.grid(axis="x", alpha=0.3)
     plt.tight_layout()
-    plt.savefig(path, dpi=150)
+    plt.savefig(out_path, dpi=150)
     plt.close()
 
-# --------------------
-# Endpoint
-# --------------------
+# -------------------------------------------------------------------
+# ENDPOINT
+# -------------------------------------------------------------------
 @router.post("/sleep")
-def analyze_sleep(
+async def analyze_sleep(
     file: UploadFile = File(...),
     hypno_file: UploadFile | None = File(None),
-    current_user: str = Depends(get_current_user)
+    current_user: str = Depends(get_current_user),
 ):
+    """
+    Sleep Cassette pipeline (MAIN SLEEP ONLY in response):
 
-    # Save uploaded files for history
+    - User uploads PSG EDF (Sleep Cassette SCxxxxE?-PSG.edf).
+    - Backend:
+      - runs TinySleepNet to get model predictions
+      - optionally tries to load matching hypnogram (for accuracy only)
+      - detects main consolidated sleep window
+      - computes detailed metrics ONLY for that main window
+      - returns:
+          * main_sleep_metrics (detailed)
+          * main_sleep_window (start/end/clock time)
+          * hypnogram_image (main window only)
+          * per_epoch_csv (main window only)
+    """
+    if SLEEP_MODEL is None:
+        raise HTTPException(status_code=500, detail="Sleep model not loaded on server.")
+
+    # 1) Save PSG EDF
     saved_psg = save_upload_file(current_user, file)
-    saved_hyp = save_upload_file(current_user, hypno_file) if hypno_file else None
 
-    # Preprocessing
-    epochs, fs = read_edf_to_epochs(saved_psg)
+    # 2) EDF → epochs
+    try:
+        epochs, fs, recording_duration = read_edf_to_epochs(saved_psg)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Error reading EDF: {e}")
 
-    preds, probs = infer_epochs_numpy(epochs)
-    preds = medfilt(preds, kernel_size=5)
+    n_epochs = len(epochs)
+    print(f"PSG: {saved_psg}, epochs: {n_epochs}, duration: {recording_duration/3600:.2f}h")
 
-    # Metrics
-    metrics = compute_sleep_metrics(preds)
+    # 3) Model predictions
+    model_preds, probs = predict_epochs(epochs)
+    model_preds = medfilt(model_preds, kernel_size=5)
 
-    # Save hypnogram + CSV
+    # 4) Optional hypnogram (for accuracy only, not for labels)
+    used_hypnogram = False
+    hypnogram_source = None
+    matched_hypno_path = None
+    hyp_labels = None
+    saved_hyp = None
+
+    if hypno_file is not None:
+        saved_hyp = save_upload_file(current_user, hypno_file)
+        labels = get_hypnogram_labels(saved_hyp, n_epochs)
+        if labels is not None:
+            used_hypnogram = True
+            hyp_labels = labels
+            hypnogram_source = "user_provided"
+            matched_hypno_path = saved_hyp
+    else:
+        auto_path = auto_match_hypnogram(saved_psg)
+        if auto_path:
+            labels = get_hypnogram_labels(auto_path, n_epochs)
+            if labels is not None:
+                used_hypnogram = True
+                hyp_labels = labels
+                hypnogram_source = "auto_matched"
+                matched_hypno_path = auto_path
+
+    # 5) Choose labels for metrics: MAIN SLEEP is always based on MODEL PREDICTIONS
+    labels_for_metrics = model_preds
+
+    # 6) Detect main sleep window
+    main_start, main_end, has_window = detect_main_sleep_window(labels_for_metrics)
+    if not has_window or main_end < main_start:
+        # Fallback: use full recording
+        main_start, main_end = 0, n_epochs - 1
+        has_window = False
+
+    main_labels = labels_for_metrics[main_start : main_end + 1]
+    main_metrics = compute_sleep_metrics(main_labels)
+
+    # Optionally attach model accuracy vs hypnogram IN MAIN WINDOW (if hypno available)
+    if used_hypnogram and hyp_labels is not None:
+        L = min(len(main_labels), len(hyp_labels[main_start : main_end + 1]))
+        if L > 0:
+            acc_main = float(
+                np.mean(
+                    model_preds[main_start : main_start + L]
+                    == hyp_labels[main_start : main_start + L]
+                )
+            )
+            main_metrics["model_accuracy_vs_hypnogram"] = round(acc_main, 4)
+
+    # 7) Save outputs (main segment hypnogram + CSV)
     ts = datetime.utcnow().isoformat().replace(":", "-")
-    base = f"sleep_{current_user}_{ts}"
-    hypno_png = f"{OUTPUT_DIR}/{base}.png"
-    csv_path = f"{OUTPUT_DIR}/{base}.csv"
+    base_name = f"sleep_{current_user}_{ts}_main"
+    hypno_png = os.path.join(OUTPUT_DIR, f"{base_name}.png")
+    csv_path = os.path.join(OUTPUT_DIR, f"{base_name}.csv")
 
-    plot_hypnogram(preds, hypno_png)
+    plot_title = " (main sleep)" if has_window else " (full night)"
+    plot_hypnogram(main_labels, hypno_png, epoch_seconds=EPOCH_SECONDS, title_suffix=plot_title)
 
-    pd.DataFrame({
-        "epoch": np.arange(len(preds)),
-        "stage_label": preds,
-        "stage_name": [IDX2STAGE[int(p)] for p in preds]
-    }).to_csv(csv_path, index=False)
+    epoch_indices = np.arange(main_start, main_end + 1)
 
-    metrics.update({
+    df = pd.DataFrame(
+        {
+            "epoch_index": epoch_indices,
+            "stage_label": main_labels.astype(int),
+            "stage_name": [IDX2STAGE.get(int(x), "Unknown") for x in main_labels],
+        }
+    )
+    df.to_csv(csv_path, index=False)
+
+    # 8) Build response (ONLY MAIN SLEEP)
+    main_window_info = {
+        "start_epoch": int(main_start),
+        "end_epoch": int(main_end),
+        "has_window": has_window,
+        "start_time_minutes": main_start * EPOCH_SECONDS / 60.0,
+        "end_time_minutes": (main_end + 1) * EPOCH_SECONDS / 60.0,
+    }
+
+    resp_data = {
+        "main_sleep_metrics": main_metrics,
+        "main_sleep_window": main_window_info,
         "hypnogram_image": "/" + hypno_png,
         "per_epoch_csv": "/" + csv_path,
         "user": current_user,
-        "timestamp": datetime.utcnow().isoformat()
-    })
+        "timestamp": datetime.utcnow().isoformat(),
+        "used_hypnogram": used_hypnogram,
+        "hypnogram_source": hypnogram_source,
+        "matched_hypnogram_path": matched_hypno_path,
+    }
 
-    # Save history
+    # 9) Save history
+    file_paths = [saved_psg, hypno_png, csv_path]
+    if matched_hypno_path:
+        file_paths.append(matched_hypno_path)
+    if saved_hyp and saved_hyp != matched_hypno_path:
+        file_paths.append(saved_hyp)
+
     save_history(
-        current_user, "sleep", metrics,
-        file_paths=[saved_psg, saved_hyp, hypno_png, csv_path],
-        tags=["tinysleepnet_v2", "sleep-analysis"]
+        username=current_user,
+        file_type="sleep",
+        summary=resp_data,
+        file_paths=file_paths,
+        tags=["tinysleepnet_v2", "sleep-analysis", "main-window"],
     )
 
-    return {"status": "success", "data": metrics}
-
+    return JSONResponse(content={"status": "success", "data": resp_data})
