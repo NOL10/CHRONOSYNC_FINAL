@@ -91,7 +91,7 @@ def fit_cosinor(timestamp_series, activity_series):
 
     from scipy.optimize import curve_fit
 
-    popt, _ = curve_fit(
+    popt, pcov = curve_fit(
         cosinor_func,
         x,
         y,
@@ -102,13 +102,44 @@ def fit_cosinor(timestamp_series, activity_series):
     mesor, amplitude, acrophase_shift = popt
     y_pred = cosinor_func(x, *popt)
 
+    # Calculate additional metrics
     rmse = float(np.sqrt(np.mean((y - y_pred) ** 2)))
+    r_squared = 1 - (np.sum((y - y_pred) ** 2) / np.sum((y - np.mean(y)) ** 2))
+    
+    # Calculate parameter standard errors
+    perr = np.sqrt(np.diag(pcov))
+    
+    # Calculate period strength (relative amplitude)
+    relative_amplitude = (amplitude / mesor) * 100 if mesor != 0 else 0
+    
+    # Calculate bathyphase (time of minimum)
+    bathyphase = (acrophase_shift + 720) % 1440  # 12 hours opposite of acrophase
+    
+    # Convert acrophase to hours:minutes format
+    acrophase_hours = int(acrophase_shift // 60)
+    acrophase_mins = int(acrophase_shift % 60)
+    bathyphase_hours = int(bathyphase // 60)
+    bathyphase_mins = int(bathyphase % 60)
 
     return {
         "mesor": float(mesor),
         "amplitude": float(amplitude),
         "acrophase_shift": float(acrophase_shift),
+        "acrophase_time": f"{acrophase_hours:02d}:{acrophase_mins:02d}",
+        "bathyphase_shift": float(bathyphase),
+        "bathyphase_time": f"{bathyphase_hours:02d}:{bathyphase_mins:02d}",
         "rmse": rmse,
+        "r_squared": float(r_squared),
+        "relative_amplitude": float(relative_amplitude),
+        "mesor_se": float(perr[0]),
+        "amplitude_se": float(perr[1]),
+        "acrophase_se": float(perr[2]),
+        "period_minutes": 1440.0,
+        "data_points": int(len(x)),
+        "activity_mean": float(np.mean(y)),
+        "activity_std": float(np.std(y)),
+        "activity_min": float(np.min(y)),
+        "activity_max": float(np.max(y)),
     }, x, y, y_pred
 
 
