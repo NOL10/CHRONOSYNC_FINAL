@@ -7,8 +7,7 @@ from api.sleep import router as sleep_router
 from api.emotion import router as emotion_router
 from api.circadian import router as circadian_router
 from api.fusion import router as fusion_router
-from api.history import router as history_router
-from routers.history import router as history_router_v2
+from routers.history import router as history_router
 from typing import Optional
 from datetime import datetime
 
