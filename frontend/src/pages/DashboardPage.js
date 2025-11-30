@@ -13,8 +13,8 @@ const COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#8b5cf6'];
 const DashboardPage = () => {
   const navigate = useNavigate();
   const { token, BACKEND_URL } = useAuth();
-  const { sleepData, emotionData, circadianData, fusionData, setFusionData } = useAnalysis();
-  const [loading, setLoading] = useState(false);
+  const { sleepData, emotionData, circadianData, fusionData, setFusionData, setSleepData, setEmotionData, setCircadianData } = useAnalysis();
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   const fetchFusionData = async () => {
@@ -30,21 +30,41 @@ const DashboardPage = () => {
       if (response.ok) {
         const data = await response.json();
         setFusionData(data);
+        
+        // Also update local state from fusion data
+        if (data.fusion_summary) {
+          if (data.fusion_summary.sleep) {
+            setSleepData(data.fusion_summary.sleep);
+          }
+          if (data.fusion_summary.emotion) {
+            setEmotionData(data.fusion_summary.emotion);
+          }
+          if (data.fusion_summary.circadian) {
+            setCircadianData(data.fusion_summary.circadian);
+          }
+        }
       }
     } catch (err) {
       setError('Failed to fetch fusion data');
+      console.error('Fusion fetch error:', err);
     } finally {
       setLoading(false);
     }
   };
 
+  // Fetch fusion data on mount (to get data from backend)
+  useEffect(() => {
+    fetchFusionData();
+  }, [token]);
+
+  // Also refetch when local data changes (after new upload)
   useEffect(() => {
     if (sleepData || emotionData || circadianData) {
       fetchFusionData();
     }
-  }, [sleepData, emotionData, circadianData]);
+  }, [sleepData?.timestamp, emotionData?.timestamp, circadianData?.timestamp]);
 
-  const hasAnyData = sleepData || emotionData || circadianData;
+  const hasAnyData = sleepData || emotionData || circadianData || (fusionData?.fusion_summary && Object.keys(fusionData.fusion_summary).length > 0);
 
   // Prepare chart data
   const sleepStageData = sleepData?.main_sleep_metrics?.stage_percentages ? 
