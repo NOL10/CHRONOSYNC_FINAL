@@ -4,11 +4,33 @@ import { useNavigate } from 'react-router-dom';
 import {
   RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Radar,
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend,
-  PieChart, Pie, Cell, ResponsiveContainer, LineChart, Line, Area, AreaChart
+  PieChart, Pie, Cell, ResponsiveContainer, LineChart, Line, 
+  AreaChart, Area, ComposedChart, Scatter, ReferenceLine
 } from 'recharts';
-import { RefreshCw, Moon, Brain, Clock, Activity, TrendingUp, AlertTriangle } from 'lucide-react';
+import { 
+  RefreshCw, Moon, Brain, Clock, Activity, TrendingUp, AlertTriangle,
+  Zap, Target, Heart, Sun, Sunrise, Sunset, Battery, Gauge, BarChart2,
+  PieChart as PieChartIcon, Timer, Waves, Eye, Coffee
+} from 'lucide-react';
 
-const COLORS = ['#6366f1', '#ec4899', '#f59e0b', '#10b981', '#8b5cf6'];
+const COLORS = {
+  primary: '#d4a254',
+  secondary: '#c4883a',
+  success: '#10b981',
+  warning: '#f59e0b',
+  danger: '#ef4444',
+  info: '#6366f1',
+  purple: '#8b5cf6',
+  pink: '#ec4899',
+  cyan: '#06b6d4',
+  stages: {
+    W: '#64748b',
+    N1: '#a78bfa',
+    N2: '#8b5cf6',
+    N3: '#6366f1',
+    REM: '#ec4899'
+  }
+};
 
 const DashboardPage = () => {
   const navigate = useNavigate();
@@ -31,107 +53,151 @@ const DashboardPage = () => {
         const data = await response.json();
         setFusionData(data);
         
-        // Also update local state from fusion data
         if (data.fusion_summary) {
-          if (data.fusion_summary.sleep) {
-            setSleepData(data.fusion_summary.sleep);
-          }
-          if (data.fusion_summary.emotion) {
-            setEmotionData(data.fusion_summary.emotion);
-          }
-          if (data.fusion_summary.circadian) {
-            setCircadianData(data.fusion_summary.circadian);
-          }
+          if (data.fusion_summary.sleep) setSleepData(data.fusion_summary.sleep);
+          if (data.fusion_summary.emotion) setEmotionData(data.fusion_summary.emotion);
+          if (data.fusion_summary.circadian) setCircadianData(data.fusion_summary.circadian);
         }
       }
     } catch (err) {
-      setError('Failed to fetch fusion data');
+      setError('Failed to fetch data');
       console.error('Fusion fetch error:', err);
     } finally {
       setLoading(false);
     }
   };
 
-  // Fetch fusion data on mount (to get data from backend)
   useEffect(() => {
     fetchFusionData();
   }, [token]);
 
-  // Also refetch when local data changes (after new upload)
-  useEffect(() => {
-    if (sleepData || emotionData || circadianData) {
-      fetchFusionData();
-    }
-  }, [sleepData?.timestamp, emotionData?.timestamp, circadianData?.timestamp]);
-
   const hasAnyData = sleepData || emotionData || circadianData || (fusionData?.fusion_summary && Object.keys(fusionData.fusion_summary).length > 0);
 
-  // Prepare chart data
-  const sleepStageData = sleepData?.main_sleep_metrics?.stage_percentages ? 
-    Object.entries(sleepData.main_sleep_metrics.stage_percentages).map(([name, value]) => ({
-      name,
-      value: parseFloat(value),
-      fill: name === 'REM' ? '#ec4899' : name === 'N3' ? '#6366f1' : name === 'N2' ? '#8b5cf6' : name === 'N1' ? '#a78bfa' : '#64748b'
-    })) : [];
-
-  const sleepScoresData = sleepData?.main_sleep_metrics?.scores ? [
-    { metric: 'Efficiency', score: sleepData.main_sleep_metrics.scores.efficiency_score },
-    { metric: 'Deep Sleep', score: sleepData.main_sleep_metrics.scores.deep_sleep_score },
-    { metric: 'REM', score: sleepData.main_sleep_metrics.scores.rem_sleep_score },
-    { metric: 'Continuity', score: sleepData.main_sleep_metrics.scores.continuity_score },
-    { metric: 'Overall', score: sleepData.main_sleep_metrics.scores.overall_score }
-  ] : [];
-
-  const emotionDistData = emotionData?.summary?.distribution ?
-    Object.entries(emotionData.summary.distribution).map(([name, value]) => ({
-      name,
-      value,
-      fill: name === 'Stress' ? '#ef4444' : '#10b981'
-    })) : [];
-
-  const overallHealthScore = () => {
-    let score = 0;
-    let count = 0;
+  // Calculate comprehensive health score
+  const calculateHealthScore = () => {
+    let scores = [];
     
-    if (sleepData?.main_sleep_metrics?.scores?.overall_score) {
-      score += sleepData.main_sleep_metrics.scores.overall_score;
-      count++;
+    if (sleepData?.main_sleep_metrics?.scores) {
+      const s = sleepData.main_sleep_metrics.scores;
+      scores.push(s.overall_score);
     }
-    if (emotionData?.summary?.dominant_confidence) {
+    if (emotionData?.summary) {
       const emotionScore = emotionData.summary.dominant_emotion === 'Neutral' 
-        ? emotionData.summary.dominant_confidence 
-        : 100 - emotionData.summary.stress_ratio * 100;
-      score += emotionScore;
-      count++;
+        ? 85 - (emotionData.summary.stress_ratio * 50)
+        : 50 - (emotionData.summary.stress_ratio * 30);
+      scores.push(Math.max(0, Math.min(100, emotionScore)));
     }
     if (circadianData?.amplitude) {
-      score += Math.min(100, circadianData.amplitude * 2);
-      count++;
+      scores.push(Math.min(100, 50 + circadianData.amplitude));
     }
     
-    return count > 0 ? Math.round(score / count) : 0;
+    return scores.length > 0 ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : 0;
   };
 
+  // Sleep stage data for pie chart
+  const sleepStageData = sleepData?.main_sleep_metrics?.stage_percentages ? 
+    Object.entries(sleepData.main_sleep_metrics.stage_percentages)
+      .filter(([name]) => name !== 'W')
+      .map(([name, value]) => ({
+        name: name === 'REM' ? 'REM' : `Stage ${name}`,
+        value: parseFloat(value),
+        fill: COLORS.stages[name]
+      })) : [];
+
+  // Sleep scores bar data
+  const sleepScoresData = sleepData?.main_sleep_metrics?.scores ? [
+    { metric: 'Efficiency', score: sleepData.main_sleep_metrics.scores.efficiency_score, benchmark: 85, fill: COLORS.success },
+    { metric: 'Deep Sleep', score: sleepData.main_sleep_metrics.scores.deep_sleep_score, benchmark: 20, fill: COLORS.info },
+    { metric: 'REM', score: sleepData.main_sleep_metrics.scores.rem_sleep_score, benchmark: 20, fill: COLORS.pink },
+    { metric: 'Continuity', score: sleepData.main_sleep_metrics.scores.continuity_score, benchmark: 90, fill: COLORS.purple },
+    { metric: 'Overall', score: sleepData.main_sleep_metrics.scores.overall_score, benchmark: 70, fill: COLORS.primary }
+  ] : [];
+
+  // Sleep architecture data
+  const sleepArchitectureData = sleepData?.main_sleep_metrics?.stage_counts ? [
+    { stage: 'Wake', epochs: sleepData.main_sleep_metrics.stage_counts.W || 0, minutes: (sleepData.main_sleep_metrics.stage_counts.W || 0) * 0.5, fill: COLORS.stages.W },
+    { stage: 'N1 (Light)', epochs: sleepData.main_sleep_metrics.stage_counts.N1 || 0, minutes: (sleepData.main_sleep_metrics.stage_counts.N1 || 0) * 0.5, fill: COLORS.stages.N1 },
+    { stage: 'N2 (Light)', epochs: sleepData.main_sleep_metrics.stage_counts.N2 || 0, minutes: (sleepData.main_sleep_metrics.stage_counts.N2 || 0) * 0.5, fill: COLORS.stages.N2 },
+    { stage: 'N3 (Deep)', epochs: sleepData.main_sleep_metrics.stage_counts.N3 || 0, minutes: (sleepData.main_sleep_metrics.stage_counts.N3 || 0) * 0.5, fill: COLORS.stages.N3 },
+    { stage: 'REM', epochs: sleepData.main_sleep_metrics.stage_counts.REM || 0, minutes: (sleepData.main_sleep_metrics.stage_counts.REM || 0) * 0.5, fill: COLORS.stages.REM }
+  ] : [];
+
+  // Stage stability data
+  const stageStabilityData = sleepData?.main_sleep_metrics?.stage_stability ? 
+    Object.entries(sleepData.main_sleep_metrics.stage_stability).map(([stage, data]) => ({
+      stage,
+      avgDuration: data.mean_duration_minutes,
+      bouts: data.count,
+      fill: COLORS.stages[stage] || COLORS.info
+    })) : [];
+
+  // Radar data for overall metrics
   const radarData = [
     { subject: 'Sleep Quality', A: sleepData?.main_sleep_metrics?.scores?.overall_score || 0, fullMark: 100 },
     { subject: 'Deep Sleep', A: sleepData?.main_sleep_metrics?.scores?.deep_sleep_score || 0, fullMark: 100 },
     { subject: 'REM Sleep', A: sleepData?.main_sleep_metrics?.scores?.rem_sleep_score || 0, fullMark: 100 },
-    { subject: 'Emotional Balance', A: emotionData ? (emotionData.summary?.dominant_emotion === 'Neutral' ? 80 : 40) : 0, fullMark: 100 },
-    { subject: 'Circadian Alignment', A: circadianData ? Math.min(100, Math.abs(circadianData.amplitude || 0) * 2) : 0, fullMark: 100 },
-    { subject: 'Sleep Efficiency', A: sleepData?.main_sleep_metrics?.['sleep_efficiency_%'] || 0, fullMark: 100 }
+    { subject: 'Efficiency', A: sleepData?.main_sleep_metrics?.scores?.efficiency_score || 0, fullMark: 100 },
+    { subject: 'Continuity', A: sleepData?.main_sleep_metrics?.scores?.continuity_score || 0, fullMark: 100 },
+    { subject: 'Emotional', A: emotionData ? (emotionData.summary?.dominant_emotion === 'Neutral' ? 80 : 40) : 0, fullMark: 100 },
+    { subject: 'Circadian', A: circadianData ? Math.min(100, 50 + (circadianData.amplitude || 0)) : 0, fullMark: 100 }
   ];
+
+  // Emotion distribution
+  const emotionDistData = emotionData?.summary?.distribution ?
+    Object.entries(emotionData.summary.distribution).map(([name, value]) => ({
+      name,
+      value,
+      fill: name === 'Stress' ? COLORS.danger : COLORS.success
+    })) : [];
+
+  // Sleep cycle simulation (based on estimated cycles)
+  const generateSleepCycleData = () => {
+    if (!sleepData?.main_sleep_metrics) return [];
+    const cycles = sleepData.main_sleep_metrics.estimated_cycles || 5;
+    const data = [];
+    for (let i = 0; i < cycles; i++) {
+      const cycleStart = i * 90;
+      data.push(
+        { time: cycleStart, stage: 1, depth: 20 },
+        { time: cycleStart + 10, stage: 2, depth: 40 },
+        { time: cycleStart + 25, stage: 3, depth: 80 },
+        { time: cycleStart + 45, stage: 3, depth: 90 },
+        { time: cycleStart + 60, stage: 2, depth: 50 },
+        { time: cycleStart + 75, stage: 4, depth: 30 },
+        { time: cycleStart + 85, stage: 1, depth: 15 }
+      );
+    }
+    return data;
+  };
+
+  const sleepCycleData = generateSleepCycleData();
+
+  // Health score color
+  const getScoreColor = (score) => {
+    if (score >= 80) return COLORS.success;
+    if (score >= 60) return COLORS.primary;
+    if (score >= 40) return COLORS.warning;
+    return COLORS.danger;
+  };
+
+  // Get rating text
+  const getRating = (score) => {
+    if (score >= 85) return 'Excellent';
+    if (score >= 70) return 'Good';
+    if (score >= 55) return 'Fair';
+    if (score >= 40) return 'Poor';
+    return 'Very Poor';
+  };
+
+  const healthScore = calculateHealthScore();
 
   if (loading && !hasAnyData) {
     return (
       <div className="dashboard-page" data-testid="dashboard-page">
-        <div className="page-header">
-          <h1>Dashboard</h1>
-          <p>Your comprehensive health analytics overview</p>
-        </div>
+        <div className="page-header"><h1>Dashboard</h1><p>Loading your health analytics...</p></div>
         <div className="no-data-message">
-          <RefreshCw size={48} className="spin" style={{ color: '#d4a254' }} />
+          <RefreshCw size={48} className="spin" style={{ color: COLORS.primary }} />
           <h2>Loading Analysis Data...</h2>
-          <p>Fetching your health analytics from the server.</p>
         </div>
       </div>
     );
@@ -140,87 +206,101 @@ const DashboardPage = () => {
   if (!hasAnyData) {
     return (
       <div className="dashboard-page" data-testid="dashboard-page">
-        <div className="page-header">
-          <h1>Dashboard</h1>
-          <p>Your comprehensive health analytics overview</p>
-        </div>
+        <div className="page-header"><h1>Dashboard</h1><p>Your comprehensive health analytics</p></div>
         <div className="no-data-message">
           <AlertTriangle size={48} />
           <h2>No Analysis Data Available</h2>
-          <p>Upload your biometric data files to see detailed insights and visualizations.</p>
-          <button 
-            className="primary-btn" 
-            onClick={() => navigate('/app/input')}
-            data-testid="go-to-input-btn"
-          >
-            Upload Data
-          </button>
+          <p>Upload your biometric data to see detailed insights.</p>
+          <button className="primary-btn" onClick={() => navigate('/app/input')}>Upload Data</button>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="dashboard-page" data-testid="dashboard-page">
+    <div className="dashboard-page detailed" data-testid="dashboard-page">
       <div className="page-header">
         <div>
-          <h1>Dashboard</h1>
-          <p>Your comprehensive health analytics overview</p>
+          <h1>Health Dashboard</h1>
+          <p>Comprehensive analysis of your biometric data</p>
         </div>
-        <button 
-          className="refresh-btn" 
-          onClick={fetchFusionData}
-          disabled={loading}
-          data-testid="refresh-dashboard-btn"
-        >
-          <RefreshCw size={18} className={loading ? 'spin' : ''} />
-          Refresh
+        <button className="refresh-btn" onClick={fetchFusionData} disabled={loading}>
+          <RefreshCw size={18} className={loading ? 'spin' : ''} /> Refresh
         </button>
       </div>
 
-      {/* Overall Health Score */}
-      <div className="health-score-section">
-        <div className="health-score-card">
-          <div className="score-circle" style={{ '--score': overallHealthScore() }}>
-            <span className="score-value">{overallHealthScore()}</span>
-            <span className="score-label">Health Score</span>
+      {/* Top Stats Row */}
+      <div className="stats-overview">
+        <div className="main-score-card">
+          <div className="score-ring" style={{ '--score': healthScore, '--color': getScoreColor(healthScore) }}>
+            <div className="score-inner">
+              <span className="score-number">{healthScore}</span>
+              <span className="score-label">Health Score</span>
+            </div>
           </div>
-          <div className="score-breakdown">
-            <h3>Health Overview</h3>
-            <div className="breakdown-items">
-              {sleepData && (
-                <div className="breakdown-item">
-                  <Moon size={16} />
-                  <span>Sleep: {sleepData.main_sleep_metrics?.scores?.overall_score?.toFixed(1)}%</span>
-                </div>
-              )}
-              {emotionData && (
-                <div className="breakdown-item">
-                  <Brain size={16} />
-                  <span>Emotion: {emotionData.summary?.dominant_emotion}</span>
-                </div>
-              )}
-              {circadianData && (
-                <div className="breakdown-item">
-                  <Clock size={16} />
-                  <span>Chronotype: {circadianData.chronotype}</span>
-                </div>
-              )}
+          <div className="score-details">
+            <h3>Overall Health: <span style={{ color: getScoreColor(healthScore) }}>{getRating(healthScore)}</span></h3>
+            <div className="score-breakdown-mini">
+              {sleepData && <div className="mini-stat"><Moon size={14} /> Sleep: {sleepData.main_sleep_metrics?.scores?.overall_score?.toFixed(0)}%</div>}
+              {emotionData && <div className="mini-stat"><Brain size={14} /> Emotion: {emotionData.summary?.dominant_emotion}</div>}
+              {circadianData && <div className="mini-stat"><Sun size={14} /> Rhythm: {circadianData.chronotype}</div>}
             </div>
           </div>
         </div>
+
+        {sleepData && (
+          <>
+            <div className="stat-card">
+              <div className="stat-icon sleep"><Timer size={24} /></div>
+              <div className="stat-info">
+                <span className="stat-value">{sleepData.main_sleep_metrics?.total_sleep_minutes?.toFixed(0)}</span>
+                <span className="stat-unit">min</span>
+                <span className="stat-label">Total Sleep</span>
+              </div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-icon efficiency"><Gauge size={24} /></div>
+              <div className="stat-info">
+                <span className="stat-value">{sleepData.main_sleep_metrics?.['sleep_efficiency_%']?.toFixed(1)}</span>
+                <span className="stat-unit">%</span>
+                <span className="stat-label">Efficiency</span>
+              </div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-icon cycles"><Waves size={24} /></div>
+              <div className="stat-info">
+                <span className="stat-value">{sleepData.main_sleep_metrics?.estimated_cycles}</span>
+                <span className="stat-unit">cycles</span>
+                <span className="stat-label">Sleep Cycles</span>
+              </div>
+            </div>
+            <div className="stat-card">
+              <div className="stat-icon deep"><Zap size={24} /></div>
+              <div className="stat-info">
+                <span className="stat-value">{sleepData.main_sleep_metrics?.stage_percentages?.N3?.toFixed(1)}</span>
+                <span className="stat-unit">%</span>
+                <span className="stat-label">Deep Sleep</span>
+              </div>
+            </div>
+          </>
+        )}
       </div>
 
-      {/* Radar Chart - Overall Metrics */}
-      <div className="chart-section">
-        <h2><Activity size={20} /> Overall Health Metrics</h2>
-        <div className="chart-container radar-chart">
-          <ResponsiveContainer width="100%" height={350}>
+      {/* Radar Chart - Overall Profile */}
+      <div className="chart-section full-width">
+        <div className="section-header">
+          <h2><Activity size={20} /> Health Profile Overview</h2>
+          <span className="section-subtitle">Multi-dimensional health assessment</span>
+        </div>
+        <div className="chart-container large">
+          <ResponsiveContainer width="100%" height={400}>
             <RadarChart data={radarData}>
               <PolarGrid stroke="#333" />
               <PolarAngleAxis dataKey="subject" tick={{ fill: '#888', fontSize: 12 }} />
               <PolarRadiusAxis angle={30} domain={[0, 100]} tick={{ fill: '#666' }} />
-              <Radar name="Your Metrics" dataKey="A" stroke="#d4a254" fill="#d4a254" fillOpacity={0.4} />
+              <Radar name="Your Profile" dataKey="A" stroke={COLORS.primary} fill={COLORS.primary} fillOpacity={0.4} strokeWidth={2} />
+              <Radar name="Optimal" dataKey="fullMark" stroke={COLORS.success} fill="none" strokeDasharray="5 5" strokeOpacity={0.5} />
+              <Tooltip contentStyle={{ backgroundColor: '#1a1a1a', border: `1px solid ${COLORS.primary}` }} />
             </RadarChart>
           </ResponsiveContainer>
         </div>
@@ -228,126 +308,188 @@ const DashboardPage = () => {
 
       {/* Sleep Analysis Section */}
       {sleepData && (
-        <div className="analysis-section sleep-section">
-          <h2><Moon size={20} /> Sleep Analysis</h2>
-          <div className="charts-row">
-            {/* Sleep Stages Pie Chart */}
+        <div className="analysis-section sleep-detailed">
+          <div className="section-header">
+            <h2><Moon size={20} /> Sleep Analysis</h2>
+            <span className="section-subtitle">Detailed breakdown of your sleep architecture</span>
+          </div>
+
+          <div className="charts-grid three-col">
+            {/* Sleep Stage Distribution */}
             <div className="chart-card">
-              <h3>Sleep Stage Distribution</h3>
-              <ResponsiveContainer width="100%" height={250}>
+              <h3><PieChartIcon size={16} /> Sleep Stage Distribution</h3>
+              <ResponsiveContainer width="100%" height={280}>
                 <PieChart>
-                  <Pie
-                    data={sleepStageData}
-                    cx="50%"
-                    cy="50%"
-                    innerRadius={60}
-                    outerRadius={90}
-                    paddingAngle={2}
-                    dataKey="value"
-                    label={({ name, value }) => `${name}: ${value.toFixed(1)}%`}
-                  >
-                    {sleepStageData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.fill} />
-                    ))}
+                  <Pie data={sleepStageData} cx="50%" cy="50%" innerRadius={50} outerRadius={90} paddingAngle={3} dataKey="value"
+                    label={({ name, value }) => `${name}: ${value.toFixed(1)}%`} labelLine={false}>
+                    {sleepStageData.map((entry, i) => <Cell key={i} fill={entry.fill} />)}
                   </Pie>
-                  <Tooltip />
+                  <Tooltip formatter={(value) => `${value.toFixed(1)}%`} />
                 </PieChart>
               </ResponsiveContainer>
             </div>
 
-            {/* Sleep Scores Bar Chart */}
+            {/* Sleep Quality Scores */}
             <div className="chart-card">
-              <h3>Sleep Quality Scores</h3>
-              <ResponsiveContainer width="100%" height={250}>
-                <BarChart data={sleepScoresData}>
+              <h3><BarChart2 size={16} /> Quality Scores vs Benchmark</h3>
+              <ResponsiveContainer width="100%" height={280}>
+                <ComposedChart data={sleepScoresData} layout="vertical">
                   <CartesianGrid strokeDasharray="3 3" stroke="#333" />
-                  <XAxis dataKey="metric" tick={{ fill: '#888' }} />
-                  <YAxis domain={[0, 100]} tick={{ fill: '#888' }} />
+                  <XAxis type="number" domain={[0, 100]} tick={{ fill: '#888' }} />
+                  <YAxis dataKey="metric" type="category" tick={{ fill: '#888' }} width={80} />
                   <Tooltip contentStyle={{ backgroundColor: '#1a1a1a', border: '1px solid #333' }} />
-                  <Bar dataKey="score" fill="#6366f1" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="score" fill={COLORS.info} radius={[0, 4, 4, 0]} name="Your Score" />
+                  <Scatter dataKey="benchmark" fill={COLORS.success} name="Benchmark" />
+                </ComposedChart>
+              </ResponsiveContainer>
+            </div>
+
+            {/* Sleep Architecture */}
+            <div className="chart-card">
+              <h3><Waves size={16} /> Sleep Architecture (Minutes)</h3>
+              <ResponsiveContainer width="100%" height={280}>
+                <BarChart data={sleepArchitectureData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#333" />
+                  <XAxis dataKey="stage" tick={{ fill: '#888', fontSize: 10 }} />
+                  <YAxis tick={{ fill: '#888' }} />
+                  <Tooltip contentStyle={{ backgroundColor: '#1a1a1a', border: '1px solid #333' }} />
+                  <Bar dataKey="minutes" radius={[4, 4, 0, 0]}>
+                    {sleepArchitectureData.map((entry, i) => <Cell key={i} fill={entry.fill} />)}
+                  </Bar>
                 </BarChart>
               </ResponsiveContainer>
             </div>
           </div>
 
-          {/* Sleep Metrics Cards */}
-          <div className="metrics-grid">
-            <div className="metric-card">
-              <span className="metric-value">{sleepData.main_sleep_metrics?.total_sleep_minutes?.toFixed(0)} min</span>
-              <span className="metric-label">Total Sleep</span>
+          {/* Sleep Cycle Visualization */}
+          <div className="chart-card wide">
+            <h3><Waves size={16} /> Sleep Cycle Pattern (Simulated)</h3>
+            <ResponsiveContainer width="100%" height={200}>
+              <AreaChart data={sleepCycleData}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#333" />
+                <XAxis dataKey="time" tick={{ fill: '#888' }} label={{ value: 'Minutes', fill: '#888', position: 'bottom' }} />
+                <YAxis tick={{ fill: '#888' }} domain={[0, 100]} />
+                <Tooltip contentStyle={{ backgroundColor: '#1a1a1a', border: '1px solid #333' }} />
+                <Area type="monotone" dataKey="depth" stroke={COLORS.info} fill={COLORS.info} fillOpacity={0.3} />
+                <ReferenceLine y={70} stroke={COLORS.success} strokeDasharray="5 5" label={{ value: 'Deep Sleep', fill: '#888' }} />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+
+          {/* Detailed Sleep Metrics */}
+          <div className="metrics-detailed-grid">
+            <div className="metric-detail-card">
+              <div className="metric-header"><Timer size={18} /> Sleep Duration</div>
+              <div className="metric-main-value">{(sleepData.main_sleep_metrics?.total_sleep_minutes / 60).toFixed(1)} hrs</div>
+              <div className="metric-sub">Target: 7-9 hours</div>
+              <div className={`metric-status ${sleepData.main_sleep_metrics?.total_sleep_minutes >= 420 ? 'good' : 'warning'}`}>
+                {sleepData.main_sleep_metrics?.total_sleep_minutes >= 420 ? 'Optimal' : 'Below Target'}
+              </div>
             </div>
-            <div className="metric-card">
-              <span className="metric-value">{sleepData.main_sleep_metrics?.['sleep_efficiency_%']?.toFixed(1)}%</span>
-              <span className="metric-label">Sleep Efficiency</span>
+            <div className="metric-detail-card">
+              <div className="metric-header"><Sunrise size={18} /> Sleep Onset</div>
+              <div className="metric-main-value">{sleepData.main_sleep_metrics?.sleep_onset_latency_minutes?.toFixed(0)} min</div>
+              <div className="metric-sub">Target: < 20 min</div>
+              <div className={`metric-status ${sleepData.main_sleep_metrics?.sleep_onset_latency_minutes <= 20 ? 'good' : 'warning'}`}>
+                {sleepData.main_sleep_metrics?.sleep_onset_latency_minutes <= 20 ? 'Healthy' : 'Elevated'}
+              </div>
             </div>
-            <div className="metric-card">
-              <span className="metric-value">{sleepData.main_sleep_metrics?.sleep_onset_latency_minutes?.toFixed(1)} min</span>
-              <span className="metric-label">Sleep Onset</span>
+            <div className="metric-detail-card">
+              <div className="metric-header"><Eye size={18} /> WASO</div>
+              <div className="metric-main-value">{sleepData.main_sleep_metrics?.waso_minutes?.toFixed(0)} min</div>
+              <div className="metric-sub">Target: < 30 min</div>
+              <div className={`metric-status ${sleepData.main_sleep_metrics?.waso_minutes <= 30 ? 'good' : 'warning'}`}>
+                {sleepData.main_sleep_metrics?.waso_minutes <= 30 ? 'Good' : 'High'}
+              </div>
             </div>
-            <div className="metric-card">
-              <span className="metric-value">{sleepData.main_sleep_metrics?.estimated_cycles}</span>
-              <span className="metric-label">Sleep Cycles</span>
+            <div className="metric-detail-card">
+              <div className="metric-header"><Moon size={18} /> REM Latency</div>
+              <div className="metric-main-value">{sleepData.main_sleep_metrics?.rem_latency_minutes?.toFixed(0) || 'N/A'} min</div>
+              <div className="metric-sub">Normal: 70-120 min</div>
+              <div className={`metric-status ${(sleepData.main_sleep_metrics?.rem_latency_minutes >= 70 && sleepData.main_sleep_metrics?.rem_latency_minutes <= 120) ? 'good' : 'info'}`}>
+                {sleepData.main_sleep_metrics?.rem_latency_minutes ? 'Recorded' : 'N/A'}
+              </div>
             </div>
-            <div className="metric-card">
-              <span className="metric-value">{sleepData.main_sleep_metrics?.waso_minutes?.toFixed(1)} min</span>
-              <span className="metric-label">WASO</span>
+            <div className="metric-detail-card">
+              <div className="metric-header"><Activity size={18} /> Fragmentation</div>
+              <div className="metric-main-value">{(sleepData.main_sleep_metrics?.fragmentation_index * 100).toFixed(1)}%</div>
+              <div className="metric-sub">Lower is better</div>
+              <div className={`metric-status ${sleepData.main_sleep_metrics?.fragmentation_index < 0.15 ? 'good' : 'warning'}`}>
+                {sleepData.main_sleep_metrics?.fragmentation_index < 0.15 ? 'Low' : 'Elevated'}
+              </div>
             </div>
-            <div className="metric-card">
-              <span className="metric-value">{sleepData.main_sleep_metrics?.transitions}</span>
-              <span className="metric-label">Stage Transitions</span>
+            <div className="metric-detail-card">
+              <div className="metric-header"><Zap size={18} /> Stage Transitions</div>
+              <div className="metric-main-value">{sleepData.main_sleep_metrics?.transitions}</div>
+              <div className="metric-sub">Per night</div>
+              <div className={`metric-status ${sleepData.main_sleep_metrics?.transitions < 50 ? 'good' : 'warning'}`}>
+                {sleepData.main_sleep_metrics?.transitions < 50 ? 'Normal' : 'Elevated'}
+              </div>
             </div>
           </div>
+
+          {/* Stage Stability */}
+          {stageStabilityData.length > 0 && (
+            <div className="chart-card wide">
+              <h3><Target size={16} /> Stage Stability (Avg Duration per Bout)</h3>
+              <ResponsiveContainer width="100%" height={200}>
+                <BarChart data={stageStabilityData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#333" />
+                  <XAxis dataKey="stage" tick={{ fill: '#888' }} />
+                  <YAxis tick={{ fill: '#888' }} label={{ value: 'Minutes', angle: -90, position: 'insideLeft', fill: '#888' }} />
+                  <Tooltip contentStyle={{ backgroundColor: '#1a1a1a', border: '1px solid #333' }} />
+                  <Bar dataKey="avgDuration" name="Avg Duration" radius={[4, 4, 0, 0]}>
+                    {stageStabilityData.map((entry, i) => <Cell key={i} fill={entry.fill} />)}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
       )}
 
       {/* Emotion Analysis Section */}
       {emotionData && (
-        <div className="analysis-section emotion-section">
-          <h2><Brain size={20} /> Emotion Analysis</h2>
-          <div className="charts-row">
-            {/* Emotion Distribution */}
+        <div className="analysis-section emotion-detailed">
+          <div className="section-header">
+            <h2><Brain size={20} /> Emotional State Analysis</h2>
+            <span className="section-subtitle">Stress and emotional pattern detection</span>
+          </div>
+
+          <div className="charts-grid two-col">
             <div className="chart-card">
-              <h3>Emotional State Distribution</h3>
+              <h3>Emotion Distribution</h3>
               <ResponsiveContainer width="100%" height={250}>
                 <PieChart>
-                  <Pie
-                    data={emotionDistData}
-                    cx="50%"
-                    cy="50%"
-                    outerRadius={90}
-                    dataKey="value"
-                    label={({ name, value }) => `${name}: ${value}`}
-                  >
-                    {emotionDistData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.fill} />
-                    ))}
+                  <Pie data={emotionDistData} cx="50%" cy="50%" outerRadius={80} dataKey="value"
+                    label={({ name, value }) => `${name}: ${value}`}>
+                    {emotionDistData.map((entry, i) => <Cell key={i} fill={entry.fill} />)}
                   </Pie>
                   <Tooltip />
                 </PieChart>
               </ResponsiveContainer>
             </div>
 
-            {/* Emotion Summary */}
-            <div className="chart-card emotion-summary-card">
+            <div className="chart-card emotion-summary">
               <h3>Analysis Summary</h3>
-              <div className="emotion-stats">
-                <div className="emotion-stat dominant">
-                  <span className="stat-label">Dominant State</span>
-                  <span className={`stat-value ${emotionData.summary?.dominant_emotion?.toLowerCase()}`}>
+              <div className="emotion-metrics">
+                <div className="emotion-metric">
+                  <span className="label">Dominant State</span>
+                  <span className={`value ${emotionData.summary?.dominant_emotion?.toLowerCase()}`}>
                     {emotionData.summary?.dominant_emotion}
                   </span>
                 </div>
-                <div className="emotion-stat">
-                  <span className="stat-label">Confidence</span>
-                  <span className="stat-value">{emotionData.summary?.dominant_confidence?.toFixed(1)}%</span>
+                <div className="emotion-metric">
+                  <span className="label">Confidence</span>
+                  <span className="value">{emotionData.summary?.dominant_confidence?.toFixed(1)}%</span>
                 </div>
-                <div className="emotion-stat">
-                  <span className="stat-label">Samples Analyzed</span>
-                  <span className="stat-value">{emotionData.summary?.samples_analyzed}</span>
+                <div className="emotion-metric">
+                  <span className="label">Stress Ratio</span>
+                  <span className="value stress">{(emotionData.summary?.stress_ratio * 100)?.toFixed(1)}%</span>
                 </div>
-                <div className="emotion-stat">
-                  <span className="stat-label">Stress Ratio</span>
-                  <span className="stat-value">{(emotionData.summary?.stress_ratio * 100)?.toFixed(1)}%</span>
+                <div className="emotion-metric">
+                  <span className="label">Samples</span>
+                  <span className="value">{emotionData.summary?.samples_analyzed}</span>
                 </div>
               </div>
             </div>
@@ -357,51 +499,47 @@ const DashboardPage = () => {
 
       {/* Circadian Analysis Section */}
       {circadianData && (
-        <div className="analysis-section circadian-section">
-          <h2><Clock size={20} /> Circadian Rhythm Analysis</h2>
-          <div className="charts-row">
-            {/* Circadian Metrics */}
-            <div className="chart-card circadian-metrics-card">
-              <h3>Rhythm Parameters</h3>
-              <div className="circadian-stats">
-                <div className="circadian-stat">
-                  <span className="stat-label">Chronotype</span>
-                  <span className="stat-value chronotype">{circadianData.chronotype}</span>
-                </div>
-                <div className="circadian-stat">
-                  <span className="stat-label">Mesor</span>
-                  <span className="stat-value">{circadianData.mesor?.toFixed(2)}</span>
-                </div>
-                <div className="circadian-stat">
-                  <span className="stat-label">Amplitude</span>
-                  <span className="stat-value">{circadianData.amplitude?.toFixed(2)}</span>
-                </div>
-                <div className="circadian-stat">
-                  <span className="stat-label">Acrophase</span>
-                  <span className="stat-value">{circadianData.acrophase_shift?.toFixed(0)} min</span>
-                </div>
-                <div className="circadian-stat">
-                  <span className="stat-label">RMSE</span>
-                  <span className="stat-value">{circadianData.rmse?.toFixed(4)}</span>
-                </div>
+        <div className="analysis-section circadian-detailed">
+          <div className="section-header">
+            <h2><Sun size={20} /> Circadian Rhythm Analysis</h2>
+            <span className="section-subtitle">Your body's internal clock pattern</span>
+          </div>
+
+          <div className="circadian-content">
+            <div className="chronotype-display-large">
+              <div className={`chronotype-icon ${circadianData.chronotype?.toLowerCase()}`}>
+                {circadianData.chronotype === 'Morning' && <Sunrise size={48} />}
+                {circadianData.chronotype === 'Intermediate' && <Sun size={48} />}
+                {circadianData.chronotype === 'Evening' && <Sunset size={48} />}
               </div>
+              <h3>{circadianData.chronotype} Type</h3>
+              <p className="chronotype-desc">
+                {circadianData.chronotype === 'Morning' && "You're an early bird! Peak performance in morning hours."}
+                {circadianData.chronotype === 'Intermediate' && "Balanced rhythm with flexibility in your schedule."}
+                {circadianData.chronotype === 'Evening' && "You're a night owl! Peak performance in evening hours."}
+              </p>
             </div>
 
-            {/* Chronotype Visual */}
-            <div className="chart-card chronotype-visual">
-              <h3>Your Chronotype Profile</h3>
-              <div className="chronotype-display">
-                <div className={`chronotype-badge ${circadianData.chronotype?.toLowerCase()}`}>
-                  {circadianData.chronotype === 'Morning' && '🌅'}
-                  {circadianData.chronotype === 'Intermediate' && '☀️'}
-                  {circadianData.chronotype === 'Evening' && '🌙'}
-                  <span>{circadianData.chronotype} Type</span>
-                </div>
-                <p className="chronotype-description">
-                  {circadianData.chronotype === 'Morning' && 'You are an early bird! Your body naturally wakes up early and you are most productive in the morning hours.'}
-                  {circadianData.chronotype === 'Intermediate' && 'You have a balanced circadian rhythm with flexibility in your sleep-wake schedule.'}
-                  {circadianData.chronotype === 'Evening' && 'You are a night owl! Your peak performance comes later in the day and you naturally stay up late.'}
-                </p>
+            <div className="circadian-params">
+              <div className="param-card">
+                <span className="param-label">Mesor</span>
+                <span className="param-value">{circadianData.mesor?.toFixed(2)}</span>
+                <span className="param-desc">Average activity level</span>
+              </div>
+              <div className="param-card">
+                <span className="param-label">Amplitude</span>
+                <span className="param-value">{circadianData.amplitude?.toFixed(2)}</span>
+                <span className="param-desc">Rhythm strength</span>
+              </div>
+              <div className="param-card">
+                <span className="param-label">Acrophase</span>
+                <span className="param-value">{circadianData.acrophase_shift?.toFixed(0)} min</span>
+                <span className="param-desc">Peak time shift</span>
+              </div>
+              <div className="param-card">
+                <span className="param-label">RMSE</span>
+                <span className="param-value">{circadianData.rmse?.toFixed(4)}</span>
+                <span className="param-desc">Model fit error</span>
               </div>
             </div>
           </div>
