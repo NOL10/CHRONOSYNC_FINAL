@@ -151,38 +151,27 @@ def root():
         "message": "Welcome to ChronoSync API",
         "docs": "/docs",
         "endpoints": [
-            "/auth/register",
-            "/auth/login",
-            "/analyze/sleep",
-            "/analyze/emotion",
-            "/analyze/circadian",
-            "/fusion"
+            "/api/auth/register",
+            "/api/auth/login",
+            "/api/analyze/sleep",
+            "/api/analyze/emotion",
+            "/api/analyze/circadian",
+            "/api/fusion"
         ]
     }
+
+@app.get("/api")
+def api_root():
+    return {
+        "message": "ChronoSync API v2.0",
+        "status": "healthy"
+    }
+
 if __name__ == "__main__":
     import uvicorn
-    import logging
-    
-    # Configure root logger
-    logging.basicConfig(
-        level=logging.INFO,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        handlers=[
-            logging.StreamHandler()
-        ]
-    )
-    
-    # Set log level for uvicorn
-    log_config = uvicorn.config.LOGGING_CONFIG
-    log_config["formatters"]["default"]["fmt"] = "%(asctime)s - %(levelprefix)s %(message)s"
-    log_config["formatters"]["access"]["fmt"] = '%(asctime)s - %(levelprefix)s %(client_addr)s - "%(request_line)s" %(status_code)s'
-    
     uvicorn.run(
         "main:app",
         host="0.0.0.0",
-        port=8000,
-        reload=True,
-        log_level="info",
-        log_config=log_config,
-        access_log=True
+        port=8001,
+        reload=True
     )
