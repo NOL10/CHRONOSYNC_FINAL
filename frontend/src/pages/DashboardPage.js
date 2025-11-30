@@ -389,7 +389,7 @@ const DashboardPage = () => {
             <div className="metric-detail-card">
               <div className="metric-header"><Sunrise size={18} /> Sleep Onset</div>
               <div className="metric-main-value">{sleepData.main_sleep_metrics?.sleep_onset_latency_minutes?.toFixed(0)} min</div>
-              <div className="metric-sub">Target: < 20 min</div>
+              <div className="metric-sub">Target: &lt; 20 min</div>
               <div className={`metric-status ${sleepData.main_sleep_metrics?.sleep_onset_latency_minutes <= 20 ? 'good' : 'warning'}`}>
                 {sleepData.main_sleep_metrics?.sleep_onset_latency_minutes <= 20 ? 'Healthy' : 'Elevated'}
               </div>
@@ -397,7 +397,7 @@ const DashboardPage = () => {
             <div className="metric-detail-card">
               <div className="metric-header"><Eye size={18} /> WASO</div>
               <div className="metric-main-value">{sleepData.main_sleep_metrics?.waso_minutes?.toFixed(0)} min</div>
-              <div className="metric-sub">Target: < 30 min</div>
+              <div className="metric-sub">Target: &lt; 30 min</div>
               <div className={`metric-status ${sleepData.main_sleep_metrics?.waso_minutes <= 30 ? 'good' : 'warning'}`}>
                 {sleepData.main_sleep_metrics?.waso_minutes <= 30 ? 'Good' : 'High'}
               </div>
