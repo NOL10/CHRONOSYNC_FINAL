@@ -1,19 +1,37 @@
-import React, { useState, useEffect } from 'react';
-import { BrowserRouter as Router, Routes, Route, useNavigate, Navigate } from 'react-router-dom';
+import React, { useState, useEffect, createContext, useContext } from 'react';
+import { BrowserRouter as Router, Routes, Route, useNavigate, Navigate, useLocation } from 'react-router-dom';
 import './App.css';
+
+// Import page components
+import LandingPage from './pages/LandingPage';
+import LoginPage from './pages/LoginPage';
+import RegisterPage from './pages/RegisterPage';
+import MainLayout from './components/MainLayout';
+import InputPage from './pages/InputPage';
+import DashboardPage from './pages/DashboardPage';
+import AnalysisPage from './pages/AnalysisPage';
+import ProfilePage from './pages/ProfilePage';
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
 
-// Background image URL from user's uploaded asset
-const LANDING_BG_IMAGE = 'https://customer-assets.emergentagent.com/job_a826cb50-a7a9-4f00-9985-6868cd75986c/artifacts/ul48ghko_chronosynclanding_page.webp';
-
 // Auth Context
-const AuthContext = React.createContext(null);
+export const AuthContext = createContext(null);
 
-const useAuth = () => {
-  const context = React.useContext(AuthContext);
+export const useAuth = () => {
+  const context = useContext(AuthContext);
   if (!context) {
     throw new Error('useAuth must be used within AuthProvider');
+  }
+  return context;
+};
+
+// Analysis Data Context
+export const AnalysisContext = createContext(null);
+
+export const useAnalysis = () => {
+  const context = useContext(AnalysisContext);
+  if (!context) {
+    throw new Error('useAnalysis must be used within AnalysisProvider');
   }
   return context;
 };
@@ -66,7 +84,6 @@ const AuthProvider = ({ children }) => {
     localStorage.setItem('token', data.access_token);
     setToken(data.access_token);
     
-    // Fetch user data
     const userResponse = await fetch(`${BACKEND_URL}/auth/users/me`, {
       headers: { 'Authorization': `Bearer ${data.access_token}` }
     });
@@ -95,376 +112,83 @@ const AuthProvider = ({ children }) => {
 
   const logout = () => {
     localStorage.removeItem('token');
+    localStorage.removeItem('analysisData');
     setToken(null);
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, login, register, logout, loading }}>
+    <AuthContext.Provider value={{ user, token, login, register, logout, loading, BACKEND_URL }}>
       {children}
     </AuthContext.Provider>
   );
 };
 
-// Landing Page Component
-const LandingPage = () => {
-  const navigate = useNavigate();
-  const { user } = useAuth();
-
-  return (
-    <div 
-      data-testid="landing-page"
-      className="landing-page"
-      style={{ backgroundImage: `url(${LANDING_BG_IMAGE})` }}
-    >
-      {/* Overlay for better text readability */}
-      <div className="landing-overlay"></div>
-      
-      {/* Top Navigation */}
-      <nav className="landing-nav" data-testid="landing-nav">
-        <div className="nav-logo">
-          <span className="logo-text">ChronoSync</span>
-        </div>
-        <div className="nav-actions">
-          {user ? (
-            <button 
-              data-testid="dashboard-btn"
-              className="nav-login-btn"
-              onClick={() => navigate('/dashboard')}
-            >
-              Dashboard
-            </button>
-          ) : (
-            <button 
-              data-testid="login-btn"
-              className="nav-login-btn"
-              onClick={() => navigate('/login')}
-            >
-              Login
-            </button>
-          )}
-        </div>
-      </nav>
-
-      {/* Main Content */}
-      <div className="landing-content">
-        <h1 className="landing-title" data-testid="landing-title">
-          ChronoSync
-        </h1>
-        <p className="landing-subtitle" data-testid="landing-subtitle">
-          Unlock the secrets of your biological rhythm
-        </p>
-        <p className="landing-description">
-          Advanced AI-powered analysis of sleep patterns, emotional states, and circadian rhythms.
-          Discover insights that transform your understanding of health and wellness.
-        </p>
-      </div>
-
-      {/* Bottom Get Started Button */}
-      <div className="landing-cta">
-        <button 
-          data-testid="get-started-btn"
-          className="get-started-btn"
-          onClick={() => navigate(user ? '/dashboard' : '/register')}
-        >
-          {user ? 'Go to Dashboard' : 'Get Started'}
-        </button>
-      </div>
-    </div>
-  );
-};
-
-// Login Page Component
-const LoginPage = () => {
-  const navigate = useNavigate();
-  const { login } = useAuth();
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
+const AnalysisProvider = ({ children }) => {
+  const [sleepData, setSleepData] = useState(null);
+  const [emotionData, setEmotionData] = useState(null);
+  const [circadianData, setCircadianData] = useState(null);
+  const [fusionData, setFusionData] = useState(null);
+  const [history, setHistory] = useState([]);
   const [loading, setLoading] = useState(false);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-
-    try {
-      await login(username, password);
-      navigate('/dashboard');
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
+  // Load saved data from localStorage on mount
+  useEffect(() => {
+    const saved = localStorage.getItem('analysisData');
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        setSleepData(parsed.sleepData || null);
+        setEmotionData(parsed.emotionData || null);
+        setCircadianData(parsed.circadianData || null);
+        setFusionData(parsed.fusionData || null);
+        setHistory(parsed.history || []);
+      } catch (e) {
+        console.error('Failed to parse saved analysis data');
+      }
     }
+  }, []);
+
+  // Save data to localStorage when it changes
+  useEffect(() => {
+    if (sleepData || emotionData || circadianData || fusionData) {
+      const dataToSave = { sleepData, emotionData, circadianData, fusionData, history };
+      localStorage.setItem('analysisData', JSON.stringify(dataToSave));
+    }
+  }, [sleepData, emotionData, circadianData, fusionData, history]);
+
+  const addToHistory = (type, data) => {
+    const newEntry = {
+      id: Date.now(),
+      type,
+      data,
+      timestamp: new Date().toISOString()
+    };
+    setHistory(prev => [newEntry, ...prev].slice(0, 50)); // Keep last 50 entries
+  };
+
+  const clearAllData = () => {
+    setSleepData(null);
+    setEmotionData(null);
+    setCircadianData(null);
+    setFusionData(null);
+    setHistory([]);
+    localStorage.removeItem('analysisData');
   };
 
   return (
-    <div className="auth-page" data-testid="login-page">
-      <div className="auth-container">
-        <button 
-          className="back-btn" 
-          onClick={() => navigate('/')}
-          data-testid="back-to-home-btn"
-        >
-          ← Back
-        </button>
-        
-        <div className="auth-card">
-          <h2 className="auth-title" data-testid="login-title">Welcome Back</h2>
-          <p className="auth-subtitle">Sign in to continue your journey</p>
-          
-          {error && (
-            <div className="auth-error" data-testid="login-error">
-              {error}
-            </div>
-          )}
-          
-          <form onSubmit={handleSubmit} className="auth-form" data-testid="login-form">
-            <div className="form-group">
-              <label htmlFor="username">Username</label>
-              <input
-                type="text"
-                id="username"
-                data-testid="login-username-input"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Enter your username"
-                required
-              />
-            </div>
-            
-            <div className="form-group">
-              <label htmlFor="password">Password</label>
-              <input
-                type="password"
-                id="password"
-                data-testid="login-password-input"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                required
-              />
-            </div>
-            
-            <button 
-              type="submit" 
-              className="auth-submit-btn"
-              data-testid="login-submit-btn"
-              disabled={loading}
-            >
-              {loading ? 'Signing in...' : 'Sign In'}
-            </button>
-          </form>
-          
-          <p className="auth-switch">
-            Don't have an account?{' '}
-            <button 
-              onClick={() => navigate('/register')}
-              data-testid="switch-to-register-btn"
-            >
-              Register here
-            </button>
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// Register Page Component
-const RegisterPage = () => {
-  const navigate = useNavigate();
-  const { register, login } = useAuth();
-  const [username, setUsername] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError('');
-
-    if (password !== confirmPassword) {
-      setError('Passwords do not match');
-      return;
-    }
-
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters');
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      await register(username, email, password);
-      // Auto login after registration
-      await login(username, password);
-      navigate('/dashboard');
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  return (
-    <div className="auth-page" data-testid="register-page">
-      <div className="auth-container">
-        <button 
-          className="back-btn" 
-          onClick={() => navigate('/')}
-          data-testid="back-to-home-btn"
-        >
-          ← Back
-        </button>
-        
-        <div className="auth-card">
-          <h2 className="auth-title" data-testid="register-title">Join ChronoSync</h2>
-          <p className="auth-subtitle">Begin your journey to better health insights</p>
-          
-          {error && (
-            <div className="auth-error" data-testid="register-error">
-              {error}
-            </div>
-          )}
-          
-          <form onSubmit={handleSubmit} className="auth-form" data-testid="register-form">
-            <div className="form-group">
-              <label htmlFor="username">Username</label>
-              <input
-                type="text"
-                id="username"
-                data-testid="register-username-input"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder="Choose a username"
-                required
-              />
-            </div>
-            
-            <div className="form-group">
-              <label htmlFor="email">Email</label>
-              <input
-                type="email"
-                id="email"
-                data-testid="register-email-input"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Enter your email"
-                required
-              />
-            </div>
-            
-            <div className="form-group">
-              <label htmlFor="password">Password</label>
-              <input
-                type="password"
-                id="password"
-                data-testid="register-password-input"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Create a password"
-                required
-              />
-            </div>
-            
-            <div className="form-group">
-              <label htmlFor="confirmPassword">Confirm Password</label>
-              <input
-                type="password"
-                id="confirmPassword"
-                data-testid="register-confirm-password-input"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Confirm your password"
-                required
-              />
-            </div>
-            
-            <button 
-              type="submit" 
-              className="auth-submit-btn"
-              data-testid="register-submit-btn"
-              disabled={loading}
-            >
-              {loading ? 'Creating account...' : 'Create Account'}
-            </button>
-          </form>
-          
-          <p className="auth-switch">
-            Already have an account?{' '}
-            <button 
-              onClick={() => navigate('/login')}
-              data-testid="switch-to-login-btn"
-            >
-              Sign in here
-            </button>
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// Dashboard Placeholder (will be expanded later)
-const Dashboard = () => {
-  const navigate = useNavigate();
-  const { user, logout } = useAuth();
-
-  const handleLogout = () => {
-    logout();
-    navigate('/');
-  };
-
-  return (
-    <div className="dashboard-page" data-testid="dashboard-page">
-      <nav className="dashboard-nav">
-        <div className="nav-logo">
-          <span className="logo-text" onClick={() => navigate('/')}>ChronoSync</span>
-        </div>
-        <div className="nav-actions">
-          <span className="user-greeting">Welcome, {user?.username}</span>
-          <button 
-            className="logout-btn" 
-            onClick={handleLogout}
-            data-testid="logout-btn"
-          >
-            Logout
-          </button>
-        </div>
-      </nav>
-      
-      <div className="dashboard-content">
-        <h1 data-testid="dashboard-title">Dashboard</h1>
-        <p className="dashboard-subtitle">Your health analytics at a glance</p>
-        
-        <div className="dashboard-cards">
-          <div className="dashboard-card" data-testid="sleep-analysis-card">
-            <div className="card-icon">😴</div>
-            <h3>Sleep Analysis</h3>
-            <p>Upload EDF files for advanced sleep stage classification</p>
-            <button className="card-btn">Analyze Sleep</button>
-          </div>
-          
-          <div className="dashboard-card" data-testid="emotion-analysis-card">
-            <div className="card-icon">🧠</div>
-            <h3>Emotion Analysis</h3>
-            <p>Detect stress and emotional patterns from biometric data</p>
-            <button className="card-btn">Analyze Emotions</button>
-          </div>
-          
-          <div className="dashboard-card" data-testid="circadian-analysis-card">
-            <div className="card-icon">⏰</div>
-            <h3>Circadian Rhythm</h3>
-            <p>Understand your body's natural sleep-wake cycle</p>
-            <button className="card-btn">Analyze Rhythm</button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <AnalysisContext.Provider value={{
+      sleepData, setSleepData,
+      emotionData, setEmotionData,
+      circadianData, setCircadianData,
+      fusionData, setFusionData,
+      history, setHistory,
+      addToHistory,
+      clearAllData,
+      loading, setLoading
+    }}>
+      {children}
+    </AnalysisContext.Provider>
   );
 };
 
@@ -493,21 +217,31 @@ function App() {
   return (
     <Router>
       <AuthProvider>
-        <div className="app" data-testid="app-root">
-          <Routes>
-            <Route path="/" element={<LandingPage />} />
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/register" element={<RegisterPage />} />
-            <Route 
-              path="/dashboard" 
-              element={
-                <ProtectedRoute>
-                  <Dashboard />
-                </ProtectedRoute>
-              } 
-            />
-          </Routes>
-        </div>
+        <AnalysisProvider>
+          <div className="app" data-testid="app-root">
+            <Routes>
+              <Route path="/" element={<LandingPage />} />
+              <Route path="/login" element={<LoginPage />} />
+              <Route path="/register" element={<RegisterPage />} />
+              <Route 
+                path="/app/*" 
+                element={
+                  <ProtectedRoute>
+                    <MainLayout>
+                      <Routes>
+                        <Route path="/" element={<Navigate to="/app/input" replace />} />
+                        <Route path="/input" element={<InputPage />} />
+                        <Route path="/dashboard" element={<DashboardPage />} />
+                        <Route path="/analysis" element={<AnalysisPage />} />
+                        <Route path="/profile" element={<ProfilePage />} />
+                      </Routes>
+                    </MainLayout>
+                  </ProtectedRoute>
+                } 
+              />
+            </Routes>
+          </div>
+        </AnalysisProvider>
       </AuthProvider>
     </Router>
   );
