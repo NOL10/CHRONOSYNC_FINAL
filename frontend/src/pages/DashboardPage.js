@@ -121,6 +121,22 @@ const DashboardPage = () => {
     { subject: 'Sleep Efficiency', A: sleepData?.main_sleep_metrics?.['sleep_efficiency_%'] || 0, fullMark: 100 }
   ];
 
+  if (loading && !hasAnyData) {
+    return (
+      <div className="dashboard-page" data-testid="dashboard-page">
+        <div className="page-header">
+          <h1>Dashboard</h1>
+          <p>Your comprehensive health analytics overview</p>
+        </div>
+        <div className="no-data-message">
+          <RefreshCw size={48} className="spin" style={{ color: '#d4a254' }} />
+          <h2>Loading Analysis Data...</h2>
+          <p>Fetching your health analytics from the server.</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!hasAnyData) {
     return (
       <div className="dashboard-page" data-testid="dashboard-page">
