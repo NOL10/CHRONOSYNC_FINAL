@@ -8,7 +8,7 @@ from api.emotion import router as emotion_router
 from api.circadian import router as circadian_router
 from api.fusion import router as fusion_router
 from api.history import router as history_router
-from routers.history import router as history_router
+from routers.history import router as history_router_v2
 from typing import Optional
 from datetime import datetime
 
@@ -22,12 +22,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-app.include_router(auth_router)
-app.include_router(sleep_router)
-app.include_router(emotion_router)
-app.include_router(circadian_router)
-app.include_router(fusion_router)
-app.include_router(history_router)
+# Include all routers with /api prefix for Kubernetes ingress routing
+app.include_router(auth_router, prefix="/api")
+app.include_router(sleep_router, prefix="/api")
+app.include_router(emotion_router, prefix="/api")
+app.include_router(circadian_router, prefix="/api")
+app.include_router(fusion_router, prefix="/api")
+app.include_router(history_router, prefix="/api")
 
 OUTPUT_DIR = "output"
 
