@@ -312,6 +312,22 @@ const AnalysisPage = () => {
     });
   }, [sleepData, emotionData, circadianData]);
 
+  if (loading && !hasAnyData) {
+    return (
+      <div className="analysis-page" data-testid="analysis-page">
+        <div className="page-header">
+          <h1>Analysis & Insights</h1>
+          <p>Personalized recommendations based on your health data</p>
+        </div>
+        <div className="no-data-message">
+          <RefreshCw size={48} className="spin" style={{ color: '#d4a254' }} />
+          <h2>Loading Analysis Data...</h2>
+          <p>Fetching your personalized insights from the server.</p>
+        </div>
+      </div>
+    );
+  }
+
   if (!hasAnyData) {
     return (
       <div className="analysis-page" data-testid="analysis-page">
